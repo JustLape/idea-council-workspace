@@ -21,7 +21,31 @@ ROOT = Path(__file__).resolve().parent.parent
 CONFIG_DIR = ROOT / "config"
 DEFAULT_CONFIG = "council"
 
-load_dotenv(ROOT / ".env")
+# A line in .env that holds only a key, with no NAME=, is accepted for these key formats.
+BARE_KEY_PREFIXES = {"sk-or-": "OPENROUTER_API_KEY", "freellmapi-": "LOCAL_ROUTER_API_KEY"}
+
+
+def load_env_file(path: Path) -> list[str]:
+    """Load NAME=value lines with python-dotenv, plus bare keys by their known prefix.
+
+    Returns the names of the variables that were set from bare keys (never the values).
+    """
+    load_dotenv(path)
+    found: list[str] = []
+    if not path.is_file():
+        return found
+    for raw in path.read_text(encoding="utf-8-sig", errors="replace").splitlines():
+        line = raw.strip().strip("'\"")
+        if not line or line.startswith("#") or "=" in line or " " in line:
+            continue
+        for prefix, name in BARE_KEY_PREFIXES.items():
+            if line.startswith(prefix) and not os.environ.get(name):
+                os.environ[name] = line
+                found.append(name)
+    return found
+
+
+load_env_file(ROOT / ".env")
 
 SEVERITIES = ("low", "medium", "high", "fatal")
 

@@ -1,14 +1,18 @@
-# Idea Council - default configuration: 7 seats, free OpenRouter models only.
+# Idea Council - default configuration: 5 seats from 5 different model families,
+# free OpenRouter models only. (OpenRouter's free list has exactly 5 usable families today:
+# Z.ai GLM, Google Gemma, NVIDIA Nemotron, Prime Intellect, Recursive. The 1.7B Liquid model is
+# too small and may retain prompts.) Two more roles are defined below but off, because they
+# would repeat a family; config/mixed.yaml turns them on with other families via FreeLLMAPI.
 #
 # Model IDs were checked against GET https://openrouter.ai/api/v1/models on 2026-12-21.
 # Free models change often: the app re-checks them at startup and warns about missing ones.
 #
 # Cost: 0 money. Free-model quota on OpenRouter: 20 requests/min, and per day
 # 50 requests (less than $10 of credits ever bought) or 1000 (at least $10 bought).
-# One round of this council is ~17-22 calls; reaching "exhausted" takes >= 3 rounds,
+# One round of this council is ~17 calls; reaching "exhausted" takes >= 3 rounds (~49 calls),
 # so this config needs the 1000/day tier. On the 50/day tier use config/lean.yaml.
 
-name: Full council (OpenRouter free)
+name: Full council (5 families, OpenRouter free, needs 1000/day)
 
 providers:
   openrouter:
@@ -30,7 +34,7 @@ seats:
   - id: skeptic
     name: Skeptic
     model: z-ai/glm-5.3:free
-    backup_model: openrouter/free
+    backup_model: nvidia/nemotron-3.5-super-vl:free
     temperature: 0.4
     role_prompt: >
       You are the Skeptic. Find the concrete reasons this idea fails. Do not soften
@@ -41,7 +45,7 @@ seats:
   - id: target_user
     name: Target user
     model: google/gemma-4-31b-it:free
-    backup_model: openrouter/free
+    backup_model: nvidia/nemotron-3.5-super-vl:free
     temperature: 0.7
     role_prompt: >
       You are a realistic member of the target user group. Speak from that person's
@@ -51,8 +55,8 @@ seats:
 
   - id: engineer
     name: Engineer
-    model: recursive/flint-v1.1:free
-    backup_model: openrouter/free
+    model: recursive/flint-v1.1:free       # coding-focused, smallest seat (2.5B active)
+    backup_model: nvidia/nemotron-3.5-super-vl:free
     temperature: 0.3
     role_prompt: >
       You are a senior engineer advising one student developer. Identify the hardest
@@ -60,8 +64,9 @@ seats:
       app-store rules, legal), and a realistic scope for one person. Give effort
       estimates in hours or weeks and show how you got them.
 
-  - id: competitor_scout
+  - id: competitor_scout              # off: would be a 2nd NVIDIA seat (on in mixed.yaml)
     name: Competitor scout
+    enabled: false
     model: nvidia/nemotron-3.5-super-vl:free
     backup_model: openrouter/free
     temperature: 0.4
@@ -74,16 +79,19 @@ seats:
   - id: business
     name: Business / economics
     model: prime-intellect/intellect-4:free
-    backup_model: openrouter/free
+    backup_model: nvidia/nemotron-3.5-super-vl:free
     temperature: 0.3
     role_prompt: >
-      You analyse costs, pricing, unit economics and distribution. Always show your
-      arithmetic step by step with explicit assumptions (e.g. "assume 2% of 5,000
-      users pay EUR 3/month = EUR 300/month"). Say which assumption the result is most
-      sensitive to.
+      You analyse costs, pricing, unit economics, distribution and competition. Always
+      show your arithmetic step by step with explicit assumptions (e.g. "assume 2% of
+      5,000 users pay EUR 3/month = EUR 300/month") and say which assumption the result
+      is most sensitive to. Also ask who already solves this problem (apps, websites,
+      communities, doing nothing) and why anyone would switch; a product you name is
+      unverified unless a source is given, and never invent download numbers or prices.
 
-  - id: alternatives
+  - id: alternatives                  # off: would be a 2nd Google seat (on in mixed.yaml)
     name: Alternatives generator
+    enabled: false
     model: google/gemma-4-26b-a4b-it:free
     backup_model: openrouter/free
     temperature: 0.9
@@ -96,13 +104,14 @@ seats:
   - id: steelman
     name: Steelman
     model: nvidia/nemotron-3-ultra-550b-a55b:free
-    backup_model: openrouter/free
+    backup_model: z-ai/glm-5.3:free
     temperature: 0.5
     role_prompt: >
       You are the Steelman: make the strongest HONEST case FOR the idea, using real
       mechanisms rather than enthusiasm, then name its single weakest point. You are
       the counterweight to reflexive negativity; do not invent evidence to help the
-      idea.
+      idea. Also name the best alternative route to the same underlying goal (a
+      different product form, user or a one-week manual version) if it beats the idea.
 
 # The chairman frames the idea (round 0) and writes the synthesis each round.
 chairman:

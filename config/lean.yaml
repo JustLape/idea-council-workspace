@@ -2,7 +2,7 @@
 # Built for the OpenRouter free tier of 50 requests/day (less than $10 of credits ever bought).
 # Expected cost: ~14 calls in round 1, ~13 per later round, ~40 calls to reach "exhausted".
 extends: council.yaml
-name: Lean council (OpenRouter free, 50/day)
+name: Lean council (4 families, OpenRouter free, fits 50/day)
 
 enable_only: [skeptic, target_user, business, steelman]
 

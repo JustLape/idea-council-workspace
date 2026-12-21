@@ -56,19 +56,19 @@ It also stops on:
 
 | Config | Seats | Round 1 (expected, worst case) | Later rounds | To reach "exhausted" (≥ 3 rounds) |
 |---|---|---|---|---|
-| `lean` | 4 | ~14 (32) | ~13 | **~40** |
-| `council` | 7 | ~22 (50) | ~21 | **~64** |
-| `mixed` | 7 | ~22 (50) | ~21 | ~64 |
+| `lean` | 4 (4 families) | ~14 (32) | ~13 | **~40** |
+| `council` | 5 (5 families) | ~17 (40) | ~16 | **~49** |
+| `mixed` | 7 (7 families) | ~22 (50) | ~21 | ~64 |
 
-**Round 1, expected, for the full council:**
+**Round 1, expected, for the full council (5 seats):**
 
 | Calls | Step |
 |---|---|
 | 1 | framing |
-| 7 | critique |
-| 7 | peer review |
+| 5 | critique |
+| 5 | peer review |
 | 1 | novelty judge |
-| 4 | challenges |
+| 3 | challenges |
 | 1 | researcher |
 | 1 | chairman |
 
@@ -78,7 +78,7 @@ It also stops on:
 
 - **Free models (`:free`) cost $0.** They are limited to **20 requests/minute**, and to **50 requests/day** if the account has bought less than $10 of credits ever, or **1000/day** after a one-time purchase of at least $10.
   - On 50/day, the `lean` council fits one full run a day.
-  - With 1000/day, the full 7-seat council can do ~15 runs a day.
+  - With 1000/day, the full 5-seat council can do ~20 runs a day.
   - The credits are not used up by free models. A **$10 top-up is the best value** if you use this regularly: it buys the higher daily limit, not usage.
 - The app reads OpenRouter's own count (`GET /api/v1/key`). The sidebar meter and the pre-run warning use it, and a run that would not fit asks for confirmation.
   - If OpenRouter answers "daily quota used up" mid-run, the session stops cleanly with reason **budget**, without retrying. **Resume** continues it the next day (UTC).
@@ -92,7 +92,11 @@ It also stops on:
 - A **provider** is a base URL plus the name of an env var holding the key. Any OpenAI-compatible endpoint works without code changes. Examples: OpenRouter, or FreeLLMAPI at `http://localhost:3001/v1`.
 - A **seat** has `id`, `model`, `provider`, `role_prompt`, `temperature`, `enabled`, and a `backup_model`.
 - The **chairman** should be the strongest model you have. The **researcher** should be careful and low-temperature.
-- **Diversity.** Different model families make different mistakes, so seats should not share a family. The UI and the config loader warn when two seats do; the default 7-seat council warns about two pairs, because the free catalogue is small. `lean` uses 4 distinct families.
+- **Diversity.** Different model families are trained on different data and make different mistakes, so the council's points are less correlated and the anonymous peer review is fairer. Every seat in every config is from a different family; the UI and the config loader warn if two seats share one.
+  - OpenRouter's free list has exactly 5 usable families (checked 2026-12-21): Z.ai GLM, Google Gemma, NVIDIA Nemotron, Prime Intellect (built on a DeepSeek base) and Recursive. So the full council has 5 seats, and the Competitor scout and Alternatives roles are folded into Business and Steelman.
+  - `mixed` turns those two roles back on with Meta Llama and Mistral via FreeLLMAPI: 7 seats, 7 families.
+  - The chairman and researcher share a family with one seat. They judge and summarise rather than add independent points.
+  - Each seat's backup is a named strong model, not OpenRouter's random free router. When a backup answers, it is shown as a substitution.
 - **JSON.** Models that support `structured_outputs` get a strict JSON schema. Others get JSON mode or prompt-only JSON. Every reply is validated, repaired locally if possible, and otherwise retried once with the error shown to the model.
 - Make your own config with `extends: council.yaml` plus `enable_only: [...]` and `seat_overrides: {...}`. See `lean.yaml` and `mixed.yaml`.
 
@@ -171,7 +175,8 @@ Frontend checks: `cd frontend; npx eslint src; npm run build`.
 
 - **"Verified" needs paid web search.** Without it, the best a point can be is `reasoned`, and the report says so.
 - **Mixed free-model quality.** Free models vary in quality and can disappear. Small models sometimes give vague points; the peer review and the novelty filter catch some of this, not all.
-- **Shared families.** The full council shares families (Google ×2, NVIDIA ×2) because the free catalogue is small.
+- **Five families max on free OpenRouter.** More need FreeLLMAPI (`mixed`). The Engineer seat (Recursive Flint, 2.5B active parameters) is the weakest model; peer review ranks weak points down.
+- **Privacy.** Free endpoints may log or train on prompts. Don't put secrets in an idea.
 - **Imperfect novelty detection.** It is word-based plus one LLM judge. Two different points phrased alike may be merged; the report lists every merge, so you can check.
 - **One run at a time.** On purpose, so two runs never fight over the same rate limit.
 - **Estimates.** Call counts are estimates. Retries and repairs add calls; the session cap is the hard limit.

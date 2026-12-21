@@ -20,14 +20,26 @@ def test_shipped_configs_load():
         assert cfg.active_seats(), name
 
 
-def test_default_council_has_seven_seats_and_warns_on_shared_families():
+def test_every_config_uses_distinct_families():
+    expected = {
+        "council": ["skeptic", "target_user", "engineer", "business", "steelman"],
+        "lean": ["skeptic", "target_user", "business", "steelman"],
+        "mixed": ["skeptic", "target_user", "engineer", "competitor_scout", "business", "alternatives", "steelman"],
+    }
+    for cid, seats in expected.items():
+        cfg = load_config(cid)
+        assert [s.id for s in cfg.active_seats()] == seats, cid
+        assert diversity_warnings(cfg) == [], cid
+        backups = [s.backup_model for s in cfg.active_seats()]
+        assert "openrouter/free" not in backups, cid  # random router could pick a tiny model
+
+
+def test_shared_family_is_warned():
     cfg = load_config("council")
-    assert [s.id for s in cfg.active_seats()] == [
-        "skeptic", "target_user", "engineer", "competitor_scout", "business", "alternatives", "steelman",
-    ]
+    for sid in ("competitor_scout", "alternatives"):  # 2nd NVIDIA and 2nd Google seat
+        cfg.seat(sid).enabled = True
     warnings = diversity_warnings(cfg)
-    assert any("google" in w for w in warnings)
-    assert any("nvidia" in w for w in warnings)
+    assert any("google" in w for w in warnings) and any("nvidia" in w for w in warnings)
 
 
 def test_lean_extends_and_enables_subset():
@@ -85,7 +97,7 @@ def test_round_estimate_breakdown():
     cfg = load_config("council")
     r1 = estimate_round_calls(cfg, first_round=True)
     r2 = estimate_round_calls(cfg, first_round=False)
-    assert r1["breakdown"]["critique"] == 7 and r1["breakdown"]["peer_review"] == 7
+    assert r1["breakdown"]["critique"] == 5 and r1["breakdown"]["peer_review"] == 5
     assert r1["expected"] == r2["expected"] + 1  # framing only in round 1
     assert r1["min"] <= r1["expected"] <= r1["worst_case"]
 
@@ -95,3 +107,26 @@ def test_summary_never_contains_key(monkeypatch):
     summary = config_summary(load_config("council"))
     assert "SECRETSECRET" not in repr(summary)
     assert summary["providers"]["openrouter"]["key_present"] is True
+
+
+def test_bare_key_line_in_env_file(tmp_path, monkeypatch):
+    from backend.council_config import load_env_file
+
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    monkeypatch.delenv("LOCAL_ROUTER_API_KEY", raising=False)
+    env = tmp_path / ".env"
+    env.write_text("\ufeffsk-or-v1-TESTONLY123\n# comment\nfreellmapi-TESTONLY\n", encoding="utf-8")
+    assert load_env_file(env) == ["OPENROUTER_API_KEY", "LOCAL_ROUTER_API_KEY"]
+    import os
+    assert os.environ["OPENROUTER_API_KEY"] == "sk-or-v1-TESTONLY123"
+
+
+def test_named_key_still_wins(tmp_path, monkeypatch):
+    from backend.council_config import load_env_file
+
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    env = tmp_path / ".env"
+    env.write_text("OPENROUTER_API_KEY=sk-or-v1-NAMED\nsk-or-v1-BARE\n", encoding="utf-8")
+    assert load_env_file(env) == []
+    import os
+    assert os.environ["OPENROUTER_API_KEY"] == "sk-or-v1-NAMED"

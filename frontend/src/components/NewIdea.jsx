@@ -20,6 +20,20 @@ export default function NewIdea({ configs, onCreated }) {
 
   const cfg = configs.find((c) => c.id === configId);
 
+  // Default to the full council when today's quota fits a whole run, else the lean one.
+  useEffect(() => {
+    let alive = true;
+    api
+      .preflight('council')
+      .then((p) => {
+        if (alive && p.calls_left_today >= p.estimate.to_exhaustion_expected) setConfigId('council');
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
+
   useEffect(() => {
     if (!configs.length) return;
     if (!configs.find((c) => c.id === configId)) setConfigId(configs[0].id);

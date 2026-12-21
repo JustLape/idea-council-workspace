@@ -8,7 +8,7 @@
 # Run `uv run python -m backend.cli --check-models --config mixed` to see which ones exist;
 # missing ones fall back to their OpenRouter backup and are shown as substitutions.
 extends: council.yaml
-name: Mixed council (OpenRouter free + FreeLLMAPI)
+name: Mixed council (7 families, OpenRouter free + FreeLLMAPI)
 
 providers:
   freellmapi:
@@ -21,11 +21,13 @@ seat_overrides:
     backup_model: google/gemma-4-31b-it:free
     backup_provider: openrouter
   competitor_scout:       # Meta Llama via Groq
+    enabled: true
     provider: freellmapi
     model: llama-3.3-70b-versatile
     backup_model: nvidia/nemotron-3.5-super-vl:free
     backup_provider: openrouter
   alternatives:           # Mistral
+    enabled: true
     provider: freellmapi
     model: mistral-small-latest
     backup_model: google/gemma-4-26b-a4b-it:free
