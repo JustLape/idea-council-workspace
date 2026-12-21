@@ -1,0 +1,238 @@
+"""Runs sessions in the background and connects engine, storage, events and budgets.
+
+One session runs at a time, so two runs can never share (and break) a provider's
+rate limit. Runs survive a closed browser tab; a server restart marks running sessions
+as `interrupted` (they can be resumed).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+import uuid
+from pathlib import Path
+from typing import Any, Callable
+
+from .bus import EventBus
+from .council_config import (
+    ROOT, config_summary, estimate_round_calls, estimate_session_calls, list_configs, load_config,
+)
+from .engine.context import Ctx
+from .engine.loop import Runner, apply_user_input
+from .engine.schemas import Session, UserInput
+from .llm.client import HTTPClient
+from .llm.gateway import CallLog, Gateway
+from .llm.limits import UsageTracker
+from .llm.mock import MockLLM
+from .llm.types import utcnow
+from .store import SessionStore
+
+log = logging.getLogger("idea_council.manager")
+DATA_DIR = ROOT / "data"
+
+
+class Busy(Exception):
+    pass
+
+
+class SessionCallLog(CallLog):
+    """Daily log file plus a per-session file, for the UI's call table."""
+
+    def __init__(self, log_dir: Path, store: SessionStore, session_id: str):
+        super().__init__(log_dir)
+        self.store, self.session_id = store, session_id
+
+    def write(self, rec) -> None:
+        super().write(rec)
+        self.store.append_call(self.session_id, rec.model_dump_json())
+
+
+class Manager:
+    def __init__(self, data_dir: Path = DATA_DIR, client_factory: Callable[..., Any] | None = None,
+                 sleep=asyncio.sleep, clock=time.monotonic):
+        self.data_dir = Path(data_dir)
+        self.store = SessionStore(self.data_dir / "sessions")
+        self.bus = EventBus()
+        self.usage = UsageTracker(self.data_dir / "usage")
+        self.log_dir = self.data_dir / "logs"
+        self.client_factory = client_factory
+        self._sleep, self._clock = sleep, clock
+        self.tasks: dict[str, tuple[asyncio.Task, Runner]] = {}
+        self._key_cache: tuple[float, dict] | None = None
+
+    # ------------------------------------------------------------------ startup
+
+    def mark_interrupted(self) -> list[str]:
+        out = []
+        for meta in self.store.list():
+            if meta["state"] == "running":
+                s = self.store.load(meta["id"])
+                if s:
+                    s.state = "interrupted"
+                    s.stop_reason = "server restarted during a run"
+                    s.stop_evidence = "The server stopped while this session was running. Press Resume to continue."
+                    if s.rounds and s.rounds[-1].status == "running":
+                        s.rounds[-1].status = "partial"
+                    self.store.save(s)
+                    out.append(s.id)
+        return out
+
+    # ------------------------------------------------------------------ budgets
+
+    def preflight(self, config_id: str, max_rounds: int | None = None) -> dict[str, Any]:
+        cfg = load_config(config_id)
+        est = estimate_session_calls(cfg, max_rounds)
+        today = self.usage.today()
+        left = cfg.budgets.max_calls_per_day - today["total"]
+        for name in {r.provider for r in cfg.roles().values()}:
+            left = min(left, cfg.providers[name].max_calls_per_day - today["providers"].get(name, 0))
+        left = max(left, 0)
+        warnings = []
+        if est["to_exhaustion_expected"] > left:
+            warnings.append(
+                f"Reaching 'exhausted' needs about {est['to_exhaustion_expected']} calls "
+                f"({est['min_rounds_to_exhaust']}+ rounds), but only {left} calls are left today (UTC). "
+                "The run will stop early with reason 'budget'."
+            )
+        elif est["max_rounds_expected"] > left:
+            warnings.append(f"Running all {est['max_rounds']} rounds needs ~{est['max_rounds_expected']} calls; "
+                            f"{left} are left today. The run may stop on budget before max_rounds.")
+        if est["first_round"]["expected"] > left:
+            warnings.append("Not even one round fits in today's remaining budget.")
+        missing_keys = [f"{n}: set {p.api_key_env} in .env" for n, p in cfg.providers.items()
+                        if p.enabled and p.kind == "openrouter" and not p.api_key()]
+        return {"estimate": est, "calls_left_today": left, "warnings": warnings, "missing_keys": missing_keys,
+                "exceeds_daily": est["to_exhaustion_expected"] > left}
+
+    async def usage_report(self) -> dict[str, Any]:
+        cfg = load_config()
+        today = self.usage.today()
+        out: dict[str, Any] = {"today": today, "providers": {}, "daily_limit": cfg.budgets.max_calls_per_day,
+                               "running": list(self.tasks)}
+        for name, p in cfg.providers.items():
+            out["providers"][name] = {"used": today["providers"].get(name, 0), "limit": p.max_calls_per_day,
+                                      "enabled": p.enabled, "key_present": p.api_key() is not None}
+        if self._key_cache and time.time() - self._key_cache[0] < 60:
+            out["openrouter_key"] = self._key_cache[1]
+        elif cfg.providers.get("openrouter") and cfg.providers["openrouter"].api_key():
+            client = HTTPClient(cfg.providers, timeout_s=20)
+            try:
+                status = await client.key_status("openrouter")
+            except Exception as e:  # noqa: BLE001 - shown in the UI
+                status = {"error": f"{type(e).__name__}: {e}"[:200]}
+            finally:
+                await client.aclose()
+            self._key_cache = (time.time(), status or {})
+            out["openrouter_key"] = status
+        return out
+
+    # ------------------------------------------------------------------ sessions
+
+    def create(self, idea: str, config_id: str, mode: str = "auto", max_rounds: int | None = None,
+               mock: bool = False) -> Session:
+        if config_id not in list_configs():
+            raise ValueError(f"unknown config '{config_id}'")
+        cfg = load_config(config_id)
+        s = Session(id=str(uuid.uuid4()), config_id=config_id, mode=mode, mock=mock,
+                    max_rounds=max_rounds or cfg.budgets.max_rounds, idea_original=idea.strip(),
+                    config_snapshot=config_summary(cfg))
+        self.store.save(s)
+        return s
+
+    def start(self, session_id: str) -> None:
+        if self.tasks:
+            raise Busy("another session is running; stop it or wait for it to finish")
+        s = self.store.load(session_id)
+        if s is None:
+            raise KeyError(session_id)
+        cfg = load_config(s.config_id)
+        if s.mock:
+            cfg.providers = {k: v.model_copy(update={"rpm_limit": 600}) for k, v in cfg.providers.items()}
+            client: Any = MockLLM()
+        elif self.client_factory:
+            client = self.client_factory(cfg)
+        else:
+            client = HTTPClient(cfg.providers, timeout_s=cfg.budgets.call_timeout_s)
+
+        def emit(ev: dict) -> None:
+            self.bus.publish(s.id, ev)
+
+        # Mock runs are counted separately so a demo never uses up the real daily quota.
+        usage = UsageTracker(self.data_dir / "usage-mock") if s.mock else self.usage
+        log_dir = self.data_dir / "logs-mock" if s.mock else self.log_dir
+        gw = Gateway(cfg, client, usage, SessionCallLog(log_dir, self.store, s.id), on_event=emit,
+                     session_calls=s.calls_used, sleep=self._sleep, clock=self._clock)
+
+        def save() -> None:
+            s.updated_at = utcnow()
+            self.store.save(s)
+
+        runner = Runner(Ctx(session=s, cfg=cfg, gw=gw, emit=emit, save=save))
+        task = asyncio.create_task(self._run(s, gw, runner, client))
+        self.tasks[s.id] = (task, runner)
+
+    async def _run(self, s: Session, gw: Gateway, runner: Runner, client: Any) -> None:
+        try:
+            if not s.mock:
+                errors = await gw.load_capabilities()
+                for prov, err in errors.items():
+                    msg = f"Could not list models for provider '{prov}': {err}"
+                    s.warnings.append(msg)
+                    self.bus.publish(s.id, {"type": "warning", "message": msg})
+                for msg in gw.missing_models():
+                    s.warnings.append(msg)
+                    self.bus.publish(s.id, {"type": "warning", "message": msg + " (its backup will be used)"})
+            await runner.run()
+        finally:
+            self.tasks.pop(s.id, None)
+            close = getattr(client, "aclose", None)
+            if close:
+                await close()
+            self.bus.publish(s.id, {"type": "finished", "state": s.state})
+
+    def stop(self, session_id: str) -> bool:
+        item = self.tasks.get(session_id)
+        if not item:
+            return False
+        task, runner = item
+        runner.stop_requested = True
+        task.cancel()
+        return True
+
+    def continue_session(self, session_id: str, ui: UserInput) -> Session:
+        s = self.store.load(session_id)
+        if s is None:
+            raise KeyError(session_id)
+        if s.state != "awaiting_input":
+            raise ValueError(f"session is '{s.state}', not waiting for input")
+        apply_user_input(s, ui)
+        self.store.save(s)
+        self.start(session_id)
+        return s
+
+    def resume(self, session_id: str, extra_rounds: int = 2, mode: str | None = None) -> Session:
+        s = self.store.load(session_id)
+        if s is None:
+            raise KeyError(session_id)
+        if s.state in ("running",) or session_id in self.tasks:
+            raise Busy("session is already running")
+        if s.state == "exhausted" and extra_rounds <= 0:
+            raise ValueError("session is exhausted; ask for extra rounds to continue anyway")
+        s.max_rounds = max(s.max_rounds, len(s.rounds) + max(extra_rounds, 1))
+        if mode in ("auto", "step"):
+            s.mode = mode  # type: ignore[assignment]
+        self.store.save(s)
+        self.start(session_id)
+        return s
+
+    async def shutdown(self) -> None:
+        for task, runner in list(self.tasks.values()):
+            runner.stop_requested = True
+            task.cancel()
+        await asyncio.gather(*(t for t, _ in self.tasks.values()), return_exceptions=True)
+
+
+def round_cost_table(config_id: str) -> dict[str, Any]:
+    cfg = load_config(config_id)
+    return {"first_round": estimate_round_calls(cfg, True), "later_round": estimate_round_calls(cfg, False)}

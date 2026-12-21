@@ -456,6 +456,7 @@ class Session(BaseModel):
     config_id: str
     config_snapshot: dict[str, Any] = Field(default_factory=dict)
     mode: Literal["auto", "step"] = "auto"
+    mock: bool = False  # True = fake LLM, no API calls (demo / tests)
     max_rounds: int = 6
     idea_original: str
     idea_neutral: str = ""

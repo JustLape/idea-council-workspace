@@ -1,199 +1,214 @@
-"""FastAPI backend for LLM Council."""
+"""Idea Council API (FastAPI). Run: uv run python -m backend.main  -> http://127.0.0.1:8001"""
 
-from fastapi import FastAPI, HTTPException
-from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse
-from pydantic import BaseModel
-from typing import List, Dict, Any
-import uuid
+from __future__ import annotations
+
 import json
-import asyncio
+import logging
+from contextlib import asynccontextmanager
+from typing import Literal
 
-from . import storage
-from .council import run_full_council, generate_conversation_title, stage1_collect_responses, stage2_collect_rankings, stage3_synthesize_final, calculate_aggregate_rankings
+from fastapi import FastAPI, HTTPException, Query
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import PlainTextResponse, StreamingResponse
+from pydantic import BaseModel, Field
 
-app = FastAPI(title="LLM Council API")
+from .council_config import config_summary, list_configs, load_config
+from .engine.schemas import UserInput
+from .llm.client import HTTPClient
+from .llm.gateway import Gateway
+from .llm.limits import UsageTracker
+from .manager import Busy, Manager
+from .report import render_report
 
-# Enable CORS for local development
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+manager = Manager()
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    interrupted = manager.mark_interrupted()
+    if interrupted:
+        logging.getLogger("idea_council").warning("marked %d session(s) as interrupted", len(interrupted))
+    yield
+    await manager.shutdown()
+
+
+app = FastAPI(title="Idea Council API", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173", "http://localhost:3000"],
-    allow_credentials=True,
+    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
 
-class CreateConversationRequest(BaseModel):
-    """Request to create a new conversation."""
-    pass
+class CreateSession(BaseModel):
+    idea: str = Field(min_length=10, max_length=20000)
+    config: str = "council"
+    mode: Literal["auto", "step"] = "auto"
+    max_rounds: int | None = Field(None, ge=1, le=20)
+    mock: bool = False
+    confirm_over_budget: bool = False
 
 
-class SendMessageRequest(BaseModel):
-    """Request to send a message in a conversation."""
-    content: str
+class ContinueSession(BaseModel):
+    answers: list[dict[str, str]] = Field(default_factory=list)
+    facts: list[str] = Field(default_factory=list)
+    proposal_decision: Literal["accept", "reject"] | None = None
+    notes: str = ""
 
 
-class ConversationMetadata(BaseModel):
-    """Conversation metadata for list view."""
-    id: str
-    created_at: str
-    title: str
-    message_count: int
+class ResumeSession(BaseModel):
+    extra_rounds: int = Field(2, ge=0, le=10)
+    mode: Literal["auto", "step"] | None = None
 
 
-class Conversation(BaseModel):
-    """Full conversation with all messages."""
-    id: str
-    created_at: str
-    title: str
-    messages: List[Dict[str, Any]]
+def _load(session_id: str):
+    s = manager.store.load(session_id)
+    if s is None:
+        raise HTTPException(404, "session not found")
+    return s
 
 
-@app.get("/")
-async def root():
-    """Health check endpoint."""
-    return {"status": "ok", "service": "LLM Council API"}
+@app.get("/api/health")
+async def health():
+    return {"status": "ok", "service": "Idea Council"}
 
 
-@app.get("/api/conversations", response_model=List[ConversationMetadata])
-async def list_conversations():
-    """List all conversations (metadata only)."""
-    return storage.list_conversations()
-
-
-@app.post("/api/conversations", response_model=Conversation)
-async def create_conversation(request: CreateConversationRequest):
-    """Create a new conversation."""
-    conversation_id = str(uuid.uuid4())
-    conversation = storage.create_conversation(conversation_id)
-    return conversation
-
-
-@app.get("/api/conversations/{conversation_id}", response_model=Conversation)
-async def get_conversation(conversation_id: str):
-    """Get a specific conversation with all its messages."""
-    conversation = storage.get_conversation(conversation_id)
-    if conversation is None:
-        raise HTTPException(status_code=404, detail="Conversation not found")
-    return conversation
-
-
-@app.post("/api/conversations/{conversation_id}/message")
-async def send_message(conversation_id: str, request: SendMessageRequest):
-    """
-    Send a message and run the 3-stage council process.
-    Returns the complete response with all stages.
-    """
-    # Check if conversation exists
-    conversation = storage.get_conversation(conversation_id)
-    if conversation is None:
-        raise HTTPException(status_code=404, detail="Conversation not found")
-
-    # Check if this is the first message
-    is_first_message = len(conversation["messages"]) == 0
-
-    # Add user message
-    storage.add_user_message(conversation_id, request.content)
-
-    # If this is the first message, generate a title
-    if is_first_message:
-        title = await generate_conversation_title(request.content)
-        storage.update_conversation_title(conversation_id, title)
-
-    # Run the 3-stage council process
-    stage1_results, stage2_results, stage3_result, metadata = await run_full_council(
-        request.content
-    )
-
-    # Add assistant message with all stages
-    storage.add_assistant_message(
-        conversation_id,
-        stage1_results,
-        stage2_results,
-        stage3_result
-    )
-
-    # Return the complete response with metadata
-    return {
-        "stage1": stage1_results,
-        "stage2": stage2_results,
-        "stage3": stage3_result,
-        "metadata": metadata
-    }
-
-
-@app.post("/api/conversations/{conversation_id}/message/stream")
-async def send_message_stream(conversation_id: str, request: SendMessageRequest):
-    """
-    Send a message and stream the 3-stage council process.
-    Returns Server-Sent Events as each stage completes.
-    """
-    # Check if conversation exists
-    conversation = storage.get_conversation(conversation_id)
-    if conversation is None:
-        raise HTTPException(status_code=404, detail="Conversation not found")
-
-    # Check if this is the first message
-    is_first_message = len(conversation["messages"]) == 0
-
-    async def event_generator():
+@app.get("/api/configs")
+async def configs():
+    out = []
+    for cid in list_configs():
         try:
-            # Add user message
-            storage.add_user_message(conversation_id, request.content)
+            out.append(config_summary(load_config(cid)))
+        except Exception as e:  # noqa: BLE001 - a broken config is shown, not hidden
+            out.append({"id": cid, "name": cid, "error": str(e)})
+    return out
 
-            # Start title generation in parallel (don't await yet)
-            title_task = None
-            if is_first_message:
-                title_task = asyncio.create_task(generate_conversation_title(request.content))
 
-            # Stage 1: Collect responses
-            yield f"data: {json.dumps({'type': 'stage1_start'})}\n\n"
-            stage1_results = await stage1_collect_responses(request.content)
-            yield f"data: {json.dumps({'type': 'stage1_complete', 'data': stage1_results})}\n\n"
+@app.get("/api/configs/{config_id}/check")
+async def check_config(config_id: str):
+    """List each provider's models and report configured models that do not exist."""
+    try:
+        cfg = load_config(config_id)
+    except (ValueError, FileNotFoundError) as e:
+        raise HTTPException(404, str(e)) from None
+    client = HTTPClient(cfg.providers, timeout_s=30)
+    try:
+        gw = Gateway(cfg, client, UsageTracker(manager.data_dir / "usage"), call_log=None)  # type: ignore[arg-type]
+        errors = await gw.load_capabilities()
+        return {"provider_errors": errors, "missing_models": gw.missing_models(),
+                "models_listed": {k: len(v) for k, v in gw.caps.items()}}
+    finally:
+        await client.aclose()
 
-            # Stage 2: Collect rankings
-            yield f"data: {json.dumps({'type': 'stage2_start'})}\n\n"
-            stage2_results, label_to_model = await stage2_collect_rankings(request.content, stage1_results)
-            aggregate_rankings = calculate_aggregate_rankings(stage2_results, label_to_model)
-            yield f"data: {json.dumps({'type': 'stage2_complete', 'data': stage2_results, 'metadata': {'label_to_model': label_to_model, 'aggregate_rankings': aggregate_rankings}})}\n\n"
 
-            # Stage 3: Synthesize final answer
-            yield f"data: {json.dumps({'type': 'stage3_start'})}\n\n"
-            stage3_result = await stage3_synthesize_final(request.content, stage1_results, stage2_results)
-            yield f"data: {json.dumps({'type': 'stage3_complete', 'data': stage3_result})}\n\n"
+@app.get("/api/preflight")
+async def preflight(config: str = "council", max_rounds: int | None = None):
+    try:
+        return manager.preflight(config, max_rounds)
+    except (ValueError, FileNotFoundError) as e:
+        raise HTTPException(400, str(e)) from None
 
-            # Wait for title generation if it was started
-            if title_task:
-                title = await title_task
-                storage.update_conversation_title(conversation_id, title)
-                yield f"data: {json.dumps({'type': 'title_complete', 'data': {'title': title}})}\n\n"
 
-            # Save complete assistant message
-            storage.add_assistant_message(
-                conversation_id,
-                stage1_results,
-                stage2_results,
-                stage3_result
-            )
+@app.get("/api/usage")
+async def usage():
+    return await manager.usage_report()
 
-            # Send completion event
-            yield f"data: {json.dumps({'type': 'complete'})}\n\n"
 
-        except Exception as e:
-            # Send error event
-            yield f"data: {json.dumps({'type': 'error', 'message': str(e)})}\n\n"
+@app.get("/api/sessions")
+async def list_sessions():
+    return manager.store.list()
 
-    return StreamingResponse(
-        event_generator(),
-        media_type="text/event-stream",
-        headers={
-            "Cache-Control": "no-cache",
-            "Connection": "keep-alive",
-        }
-    )
+
+@app.post("/api/sessions")
+async def create_session(req: CreateSession):
+    if not req.mock:
+        pf = manager.preflight(req.config, req.max_rounds)
+        if pf["missing_keys"]:
+            raise HTTPException(400, "Missing API key: " + "; ".join(pf["missing_keys"]))
+        if pf["exceeds_daily"] and not req.confirm_over_budget:
+            raise HTTPException(409, {"message": "over_budget", **pf})
+    try:
+        s = manager.create(req.idea, req.config, req.mode, req.max_rounds, req.mock)
+        manager.start(s.id)
+    except Busy as e:
+        raise HTTPException(409, str(e)) from None
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from None
+    return manager.store.load(s.id)
+
+
+@app.get("/api/sessions/{session_id}")
+async def get_session(session_id: str):
+    s = _load(session_id)
+    data = s.model_dump()
+    data["running"] = session_id in manager.tasks
+    return data
+
+
+@app.get("/api/sessions/{session_id}/calls")
+async def session_calls(session_id: str):
+    _load(session_id)
+    return manager.store.calls(session_id)
+
+
+@app.get("/api/sessions/{session_id}/events")
+async def session_events(session_id: str, after: int = Query(0, ge=0)):
+    _load(session_id)
+
+    async def stream():
+        async for ev in manager.bus.subscribe(session_id, after):
+            if ev is None:
+                yield ": heartbeat\n\n"
+            else:
+                yield f"id: {ev['seq']}\ndata: {json.dumps(ev, ensure_ascii=False)}\n\n"
+
+    return StreamingResponse(stream(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+@app.post("/api/sessions/{session_id}/stop")
+async def stop_session(session_id: str):
+    _load(session_id)
+    return {"stopped": manager.stop(session_id)}
+
+
+@app.post("/api/sessions/{session_id}/continue")
+async def continue_session(session_id: str, req: ContinueSession):
+    s = _load(session_id)
+    ui = UserInput(after_round=len(s.rounds), answers=req.answers, facts=req.facts,
+                   proposal_decision=req.proposal_decision, notes=req.notes)
+    try:
+        manager.continue_session(session_id, ui)
+    except Busy as e:
+        raise HTTPException(409, str(e)) from None
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from None
+    return {"ok": True}
+
+
+@app.post("/api/sessions/{session_id}/resume")
+async def resume_session(session_id: str, req: ResumeSession):
+    _load(session_id)
+    try:
+        manager.resume(session_id, req.extra_rounds, req.mode)
+    except Busy as e:
+        raise HTTPException(409, str(e)) from None
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from None
+    return {"ok": True}
+
+
+@app.get("/api/sessions/{session_id}/report.md", response_class=PlainTextResponse)
+async def export_report(session_id: str):
+    s = _load(session_id)
+    safe = "".join(ch if ch.isalnum() else "-" for ch in s.title.lower()).strip("-")[:50] or "idea"
+    return PlainTextResponse(render_report(s), media_type="text/markdown; charset=utf-8",
+                             headers={"Content-Disposition": f'attachment; filename="idea-council-{safe}.md"'})
 
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run(app, host="0.0.0.0", port=8001)
+
+    uvicorn.run(app, host="127.0.0.1", port=8001)  # local only: not exposed to the network
