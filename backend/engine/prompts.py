@@ -1,0 +1,297 @@
+"""Prompt text for every stage. Each stage asks for one JSON object and shows its shape."""
+
+from __future__ import annotations
+
+from .schemas import SEVERITY_RANK, Point, Session
+
+MAX_PRIOR_CHARS = 14000
+
+BASE_RULES = """Rules for everything you write:
+- Be specific: name the mechanism, actor, number or situation. No generic advice.
+- Back every point with evidence: step-by-step reasoning, explicit arithmetic, a source, or a concrete experiment.
+- Never present an unsourced fact (a statistic, a price, a competitor's numbers) as verified. If you have no source, say "unverified" in the evidence and use evidence_type "reasoning" or "experiment".
+- Facts marked USER FACT come from the idea's author and override model assumptions.
+- Reply with ONE JSON object only: no prose before or after it, no code fences."""
+
+POINT_SHAPE = """{
+      "type": "risk | opportunity | alternative | question",
+      "claim": "one sentence",
+      "reasoning": "why this is true, step by step",
+      "severity": "low | medium | high | fatal",
+      "confidence": 0.0-1.0,
+      "targets": ["A1", "C2"],
+      "evidence_type": "reasoning | calculation | source | experiment",
+      "evidence": "the actual argument, arithmetic (show each step) or citation",
+      "cheapest_test": "how the author could check this in under a week",
+      "sources": [{"url": "https://...", "quote": "short quote"}]
+    }"""
+
+FRAMING_EXAMPLE = """{
+  "title": "3-6 word title",
+  "neutral_idea": "A student proposes ... (third person, neutral, complete)",
+  "goal": "the underlying goal",
+  "target_user": "who it is for",
+  "claims": ["what the proposal asserts will be true"],
+  "assumptions": ["what must be true for it to work but is not yet shown"]
+}"""
+
+CRITIQUE_EXAMPLE = "{\n  \"points\": [\n    " + POINT_SHAPE + "\n  ]\n}"
+
+REVIEW_EXAMPLE = """{
+  "ranking": ["X03", "X01", "X02"],
+  "duplicates": [{"label": "X02", "duplicate_of": "X01"}],
+  "weak_evidence": ["X02"],
+  "new_points": [ """ + POINT_SHAPE + """ ]
+}"""
+
+NOVELTY_EXAMPLE = """{
+  "judgments": [
+    {"label": "N01", "verdict": "new | duplicate", "duplicate_of": "P004 or N02 or null", "reason": "what is materially new, or what it repeats"}
+  ]
+}"""
+
+CHALLENGE_EXAMPLE = """{
+  "strongest_case": "the strongest serious argument that it CAN be done or does NOT fail",
+  "how": "concrete steps, workarounds, precedents",
+  "conditions": "under which conditions this case holds",
+  "confidence_it_can_be_done": 0.0-1.0
+}"""
+
+JUDGMENT_EXAMPLE = """{
+  "judgments": [
+    {
+      "label": "X01",
+      "verdict": "confirmed | refuted | unresolved",
+      "rationale": "why, weighing the objection against the challenge",
+      "evidence_type": "reasoning | calculation | source | experiment",
+      "evidence": "the decisive argument or arithmetic, shown step by step",
+      "sources": [{"url": "https://...", "quote": "short quote"}],
+      "what_would_settle_it": "the evidence or experiment that would settle it",
+      "settleable_by_desk_research": true
+    }
+  ]
+}"""
+
+SYNTHESIS_EXAMPLE = """{
+  "verdict": "kill | pivot | pursue",
+  "confidence": 0.0-1.0,
+  "verdict_rationale": "why",
+  "top_risks": [{"label": "P004", "risk": "...", "evidence": "...", "status": "confirmed | unresolved | open"}],
+  "strongest_case": "the strongest honest case for the idea",
+  "refuted_objections": [{"label": "P007", "objection": "...", "why_refuted": "..."}],
+  "ledger_updates": [{"id": "A2", "status": "validated | invalidated | open", "note": "based on P004"}],
+  "new_assumptions": ["assumptions the revised proposal now relies on"],
+  "revised_proposal": "the complete improved proposal text (not a diff)",
+  "change_summary": ["what changed vs the previous version and why"],
+  "questions_for_user": ["only questions the council cannot answer itself (max 5)"]
+}"""
+
+
+def sys_msg(role_text: str) -> dict:
+    return {"role": "system", "content": f"{role_text.strip()}\n\n{BASE_RULES}"}
+
+
+def user_msg(text: str) -> dict:
+    return {"role": "user", "content": text}
+
+
+# ------------------------------------------------------------------ context blocks
+
+
+def ledger_block(s: Session) -> str:
+    lines = [f"Goal: {s.ledger.goal}", f"Target user: {s.ledger.target_user}"]
+    for item in s.ledger.items:
+        tag = "USER FACT" if item.kind == "user_fact" else item.kind
+        note = f" ({item.note})" if item.note else ""
+        lines.append(f"- {item.id} [{tag}, {item.status}] {item.text}{note}")
+    return "IDEA LEDGER\n" + "\n".join(lines)
+
+
+def proposal_block(s: Session) -> str:
+    p = s.current_proposal()
+    text = p.text if p else s.idea_neutral
+    version = p.version if p else 1
+    return f"CURRENT PROPOSAL (v{version})\n{text}"
+
+
+def _point_line(p: Point) -> str:
+    status = p.status if p.status != "open" else "open"
+    return f"- {p.id} [{p.type}/{p.severity}, {status}] {p.claim}"
+
+
+def prior_points_block(s: Session, exclude_round: int | None = None) -> str:
+    """All accepted points from earlier rounds; trimmed to fit if large."""
+    pts = [p for p in s.accepted_points() if p.round != exclude_round]
+    if not pts:
+        return "POINTS ALREADY RAISED\n(none yet)"
+    pts.sort(key=lambda p: (-SEVERITY_RANK[p.severity], p.id))
+    lines, used, dropped = [], 0, 0
+    for p in pts:
+        line = _point_line(p)
+        if used + len(line) > MAX_PRIOR_CHARS and SEVERITY_RANK[p.severity] < 2:
+            dropped += 1
+            continue
+        lines.append(line)
+        used += len(line)
+    if dropped:
+        lines.append(f"- ... plus {dropped} more low/medium points (omitted to save space)")
+    return "POINTS ALREADY RAISED (do not repeat or rephrase these)\n" + "\n".join(lines)
+
+
+def user_input_block(s: Session) -> str:
+    if not s.user_inputs:
+        return ""
+    out = []
+    for ui in s.user_inputs:
+        for qa in ui.answers:
+            out.append(f"- Q: {qa.get('question', '')}\n  A (USER FACT): {qa.get('answer', '')}")
+        out.extend(f"- USER FACT: {f}" for f in ui.facts)
+        if ui.notes:
+            out.append(f"- Author's note: {ui.notes}")
+    return "INPUT FROM THE AUTHOR (takes priority over model assumptions)\n" + "\n".join(out) if out else ""
+
+
+def context(s: Session, round_no: int) -> str:
+    parts = [proposal_block(s), ledger_block(s), user_input_block(s)]
+    if round_no > 1:
+        parts.append(prior_points_block(s, exclude_round=round_no))
+    return "\n\n".join(p for p in parts if p)
+
+
+# ------------------------------------------------------------------ stages
+
+
+def framing(idea: str) -> list[dict]:
+    return [
+        sys_msg("You prepare ideas for an independent review panel. You are precise and neutral."),
+        user_msg(
+            "Rewrite the idea below in the neutral third person (\"A student proposes ...\"), "
+            "keeping every concrete detail but removing first-person language, enthusiasm and "
+            "hints about who wrote it. Then extract the Idea Ledger: the underlying goal, the "
+            "target user, the key claims the idea makes, and the key assumptions it depends on "
+            "(3-8 of each, one sentence each).\n\n"
+            f"IDEA\n{idea}\n\nReturn JSON shaped like:\n{FRAMING_EXAMPLE}"
+        ),
+    ]
+
+
+def critique(s: Session, round_no: int, role_prompt: str) -> list[dict]:
+    later = (
+        "This is a later round. Only add points that are MATERIALLY NEW compared with the "
+        "points already raised: a new mechanism, a new risk, new evidence or a new alternative. "
+        "Rephrasing an existing point does not count. Focus on the current proposal version. "
+        "If you have nothing materially new, return fewer points (minimum 1, and say so in its reasoning).\n"
+        if round_no > 1 else ""
+    )
+    return [
+        sys_msg(role_prompt),
+        user_msg(
+            f"{context(s, round_no)}\n\nTASK\nCritique the current proposal from your role. "
+            f"{later}Give 2-5 points. Each point's targets list the ledger IDs it attacks or supports.\n\n"
+            f"Return JSON shaped like:\n{CRITIQUE_EXAMPLE}"
+        ),
+    ]
+
+
+def review(s: Session, round_no: int, role_prompt: str, labelled: list[tuple[str, Point]]) -> list[dict]:
+    listing = "\n\n".join(
+        f"[{label}] ({p.type}, severity {p.severity}, confidence {p.confidence:.2f})\n"
+        f"Claim: {p.claim}\nReasoning: {p.reasoning}\nEvidence ({p.evidence_type}): {p.evidence or '(none)'}\n"
+        f"Cheapest test: {p.cheapest_test or '(none)'}"
+        for label, p in labelled
+    )
+    return [
+        sys_msg(role_prompt + "\nNow you are reviewing points written by anonymous panel members."),
+        user_msg(
+            f"{context(s, round_no)}\n\nPOINTS TO REVIEW (anonymous)\n{listing}\n\nTASK\n"
+            "1. Rank ALL points from most to least valuable by specificity x severity x checkability.\n"
+            "2. Mark duplicates (a point that says the same as another listed point).\n"
+            "3. Mark points whose evidence is weak or missing.\n"
+            "4. Add at most 2 new points that everyone missed (or none).\n\n"
+            f"Use the labels exactly as given. Return JSON shaped like:\n{REVIEW_EXAMPLE}"
+        ),
+    ]
+
+
+def novelty(prior: list[Point], candidates: list[tuple[str, Point, list[Point]]]) -> list[dict]:
+    prior_txt = "\n".join(_point_line(p) for p in prior) or "(none: this is the first round)"
+    cand_txt = "\n".join(
+        f"- {label}: [{p.type}/{p.severity}] {p.claim} | evidence: {p.evidence[:200]}"
+        + (f"\n  closest earlier: {'; '.join(c.id for c in close)}" if close else "")
+        for label, p, close in candidates
+    )
+    return [
+        sys_msg("You are a strict de-duplication judge for a review panel."),
+        user_msg(
+            f"EARLIER ACCEPTED POINTS\n{prior_txt}\n\nCANDIDATE POINTS\n{cand_txt}\n\nTASK\n"
+            "For each candidate decide: 'new' only if it adds something material: a new mechanism, "
+            "a new risk, new evidence or a new alternative. A rephrasing or a narrower/broader "
+            "version of an earlier point or of another candidate is a 'duplicate': give the ID it "
+            "repeats (an earlier P-id, or an N-id of a better candidate). Judge every candidate.\n\n"
+            f"Return JSON shaped like:\n{NOVELTY_EXAMPLE}"
+        ),
+    ]
+
+
+def challenge(s: Session, round_no: int, role_prompt: str, p: Point) -> list[dict]:
+    return [
+        sys_msg(role_prompt + "\nRight now you are the impossibility challenger."),
+        user_msg(
+            f"{context(s, round_no)}\n\nOBJECTION UNDER CHALLENGE\n"
+            f"Claim ({p.severity}): {p.claim}\nReasoning: {p.reasoning}\nEvidence: {p.evidence}\n\n"
+            "TASK\nMake the strongest SERIOUS attempt to show that this can in fact be done, or that "
+            "the objection does not hold: concrete workarounds, precedents, numbers. Do not "
+            "pretend; if it truly cannot be done, say so and give a low confidence.\n\n"
+            f"Return JSON shaped like:\n{CHALLENGE_EXAMPLE}"
+        ),
+    ]
+
+
+def judge(s: Session, round_no: int, items: list[tuple[str, Point, str]], web: bool) -> list[dict]:
+    blocks = "\n\n".join(
+        f"[{label}] Objection ({p.severity}): {p.claim}\nObjection evidence ({p.evidence_type}): "
+        f"{p.evidence or '(none)'}\nChallenge (best case that it can be done): {ch or '(challenge failed)'}"
+        for label, p, ch in items
+    )
+    web_note = (
+        "Web search results are attached to this request; cite them with their exact URL and a short quote. "
+        if web else
+        "You have NO web access: do not cite URLs; use reasoning, arithmetic or a proposed experiment, "
+        "and say 'unverified' for any fact you cannot derive. "
+    )
+    return [
+        sys_msg(
+            "You are the Researcher: an impartial judge of evidence. You weigh each objection "
+            "against the strongest challenge to it."
+        ),
+        user_msg(
+            f"{context(s, round_no)}\n\nOBJECTIONS AND CHALLENGES\n{blocks}\n\nTASK\n"
+            "For each item decide: confirmed (the objection holds), refuted (the challenge wins) or "
+            "unresolved (the evidence does not settle it). State the decisive evidence, what evidence "
+            "would settle it, and whether more desk research (reading/searching/calculating) could "
+            "settle it (settleable_by_desk_research=true) or it needs real-world data such as user "
+            f"interviews or a launch (false). {web_note}\n\nReturn JSON shaped like:\n{JUDGMENT_EXAMPLE}"
+        ),
+    ]
+
+
+def synthesis(s: Session, round_no: int, points_txt: str, evidence_txt: str) -> list[dict]:
+    return [
+        sys_msg(
+            "You are the Chairman of an idea review council. You are rigorous and fair: you weigh "
+            "confirmed evidence above opinion, and you improve the idea instead of only judging it."
+        ),
+        user_msg(
+            f"{context(s, round_no)}\n\nTHIS ROUND'S NEW POINTS (with peer scores, 0-1, higher is better)\n"
+            f"{points_txt}\n\nEVIDENCE PASS\n{evidence_txt}\n\nTASK\n"
+            "1. Give a verdict (kill / pivot / pursue) with confidence.\n"
+            "2. List the top risks, confirmed ones first, each with its evidence and point ID.\n"
+            "3. State the strongest honest case for the idea.\n"
+            "4. List refuted objections and why they were refuted.\n"
+            "5. Update the ledger: mark assumptions/claims validated, invalidated or open (use their IDs).\n"
+            "6. Write the complete revised proposal: a concrete improved version that addresses the "
+            "confirmed risks (keep what works; do not just append caveats).\n"
+            "7. Ask the author at most 5 questions that only they can answer.\n\n"
+            f"Return JSON shaped like:\n{SYNTHESIS_EXAMPLE}"
+        ),
+    ]

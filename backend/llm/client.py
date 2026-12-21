@@ -1,0 +1,218 @@
+"""OpenAI-compatible HTTP client for OpenRouter and local routers (e.g. FreeLLMAPI).
+
+API keys are read from the environment at call time and only ever placed in the
+Authorization header. They are never logged, stored or put into error messages.
+"""
+
+from __future__ import annotations
+
+import json
+import time
+from email.utils import parsedate_to_datetime
+from typing import Any
+
+import httpx
+
+from ..council_config import ProviderConfig
+from .types import LLMError, LLMRequest, LLMResponse
+
+APP_TITLE = "Idea Council"
+_JSON_PARAM_HINTS = ("response_format", "json_schema", "structured", "json mode", "json_object")
+
+
+def _retry_after(headers: httpx.Headers) -> float | None:
+    """Seconds to wait, from Retry-After (seconds or HTTP date) or X-RateLimit-Reset (ms epoch)."""
+    value = headers.get("retry-after")
+    if value:
+        try:
+            return max(0.0, float(value))
+        except ValueError:
+            try:
+                return max(0.0, parsedate_to_datetime(value).timestamp() - time.time())
+            except (TypeError, ValueError):
+                pass
+    reset = headers.get("x-ratelimit-reset")
+    if reset:
+        try:
+            ts = float(reset)
+            ts = ts / 1000 if ts > 1e11 else ts
+            return max(0.0, ts - time.time())
+        except ValueError:
+            pass
+    return None
+
+
+def _error_message(resp: httpx.Response) -> str:
+    try:
+        data = resp.json()
+        err = data.get("error") if isinstance(data, dict) else None
+        if isinstance(err, dict):
+            msg = str(err.get("message") or err)
+            raw = (err.get("metadata") or {}).get("raw") if isinstance(err.get("metadata"), dict) else None
+            return f"{msg} ({str(raw)[:150]})" if raw else msg
+        if err:
+            return str(err)
+    except (json.JSONDecodeError, ValueError):
+        pass
+    return resp.text[:300] or resp.reason_phrase
+
+
+def classify_status(status: int, message: str) -> str:
+    low = message.lower()
+    if status in (400, 404, 422) and any(h in low for h in _JSON_PARAM_HINTS):
+        return "unsupported_param"
+    return {
+        400: "bad_request", 401: "auth", 402: "payment", 403: "forbidden", 404: "not_found",
+        408: "timeout", 413: "bad_request", 422: "bad_request", 429: "rate_limit",
+    }.get(status, "server" if status >= 500 else "unknown")
+
+
+class HTTPClient:
+    """Sends chat-completion requests to the configured providers."""
+
+    def __init__(self, providers: dict[str, ProviderConfig], timeout_s: float = 180):
+        self.providers = providers
+        self.timeout_s = timeout_s
+        self._clients: dict[str, httpx.AsyncClient] = {}
+
+    def _client(self, name: str) -> httpx.AsyncClient:
+        if name not in self._clients:
+            prov = self.providers[name]
+            self._clients[name] = httpx.AsyncClient(
+                base_url=prov.base_url, timeout=httpx.Timeout(self.timeout_s, connect=15)
+            )
+        return self._clients[name]
+
+    def _headers(self, prov: ProviderConfig) -> dict[str, str]:
+        headers = {"Content-Type": "application/json"}
+        key = prov.api_key()
+        if key:
+            headers["Authorization"] = f"Bearer {key}"
+        if prov.kind == "openrouter":
+            headers["HTTP-Referer"] = "http://localhost"
+            headers["X-OpenRouter-Title"] = APP_TITLE
+            headers["X-OpenRouter-App-Visibility"] = "hidden"
+        return headers
+
+    def build_payload(self, req: LLMRequest, prov: ProviderConfig) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "model": req.model,
+            "messages": req.messages,
+            "temperature": req.temperature,
+            "max_tokens": req.max_tokens,
+        }
+        if req.json_mode == "schema" and req.json_schema:
+            payload["response_format"] = {
+                "type": "json_schema",
+                "json_schema": {"name": req.schema_name, "strict": False, "schema": req.json_schema},
+            }
+        elif req.json_mode == "object":
+            payload["response_format"] = {"type": "json_object"}
+        if prov.kind == "openrouter":
+            if req.json_mode in ("schema", "object"):
+                # Otherwise the schema can be silently dropped by providers that lack it.
+                payload["provider"] = {"require_parameters": True}
+            if req.web_search:
+                plugin = {"id": "web", **{k: v for k, v in req.web_search.items() if v is not None}}
+                payload["plugins"] = [plugin]
+        return payload
+
+    async def complete(self, req: LLMRequest) -> LLMResponse:
+        prov = self.providers.get(req.provider)
+        if prov is None:
+            raise LLMError("bad_request", f"unknown provider '{req.provider}'")
+        if prov.kind == "openrouter" and not prov.api_key():
+            raise LLMError("auth", f"no API key: set {prov.api_key_env} in .env")
+        try:
+            resp = await self._client(req.provider).post(
+                "/chat/completions", headers=self._headers(prov), json=self.build_payload(req, prov)
+            )
+        except httpx.TimeoutException as e:
+            raise LLMError("timeout", f"no answer within {self.timeout_s:.0f}s ({type(e).__name__})") from None
+        except httpx.HTTPError as e:
+            raise LLMError("network", f"{type(e).__name__}: {e}"[:300]) from None
+
+        if resp.status_code >= 400:
+            msg = _error_message(resp)
+            raise LLMError(classify_status(resp.status_code, msg), msg, resp.status_code, _retry_after(resp.headers))
+        return self.parse_response(resp)
+
+    @staticmethod
+    def parse_response(resp: httpx.Response) -> LLMResponse:
+        try:
+            data = resp.json()
+        except (json.JSONDecodeError, ValueError):
+            raise LLMError("server", "response was not JSON", resp.status_code) from None
+        if isinstance(data, dict) and data.get("error") and not data.get("choices"):
+            err = data["error"]
+            msg = err.get("message", str(err)) if isinstance(err, dict) else str(err)
+            code = err.get("code") if isinstance(err, dict) else None
+            status = code if isinstance(code, int) else None
+            raise LLMError(classify_status(status or 500, str(msg)), str(msg), status)
+        choices = data.get("choices") or []
+        if not choices:
+            raise LLMError("empty", "response had no choices", resp.status_code)
+        choice = choices[0]
+        if choice.get("error"):
+            err = choice["error"]
+            code = err.get("code") if isinstance(err, dict) else None
+            msg = err.get("message", str(err)) if isinstance(err, dict) else str(err)
+            raise LLMError(classify_status(code if isinstance(code, int) else 500, msg), msg, code)
+        message = choice.get("message") or {}
+        content = message.get("content")
+        if isinstance(content, list):  # content parts
+            content = "".join(p.get("text", "") for p in content if isinstance(p, dict))
+        content = (content or "").strip()
+        finish = choice.get("finish_reason")
+        if not content:
+            kind = "truncated" if finish == "length" else "empty"
+            raise LLMError(kind, f"model returned no text (finish_reason={finish})", resp.status_code)
+
+        routed = resp.headers.get("x-routed-via")  # FreeLLMAPI: "<platform>/<model>"
+        answered = data.get("model") or (routed.split("/", 1)[1] if routed and "/" in routed else None)
+        upstream = data.get("provider") or (routed.split("/", 1)[0] if routed else None)
+        usage = data.get("usage") or {}
+        annotations = [
+            a.get("url_citation", a)
+            for a in (message.get("annotations") or [])
+            if isinstance(a, dict) and a.get("type") == "url_citation"
+        ]
+        return LLMResponse(
+            content=content,
+            answered_model=answered,
+            upstream_provider=upstream,
+            prompt_tokens=usage.get("prompt_tokens"),
+            completion_tokens=usage.get("completion_tokens"),
+            finish_reason=finish,
+            annotations=annotations,
+            cost=usage.get("cost"),
+        )
+
+    async def list_models(self, provider: str) -> dict[str, list[str]]:
+        """Model id -> supported_parameters (empty list when the router does not say)."""
+        prov = self.providers[provider]
+        resp = await self._client(provider).get("/models", headers=self._headers(prov))
+        resp.raise_for_status()
+        data = resp.json()
+        items = data.get("data", data) if isinstance(data, dict) else data
+        return {
+            m["id"]: list(m.get("supported_parameters") or [])
+            for m in items if isinstance(m, dict) and "id" in m
+        }
+
+    async def key_status(self, provider: str) -> dict[str, Any] | None:
+        """OpenRouter key quota (GET /key). Only non-secret fields are returned."""
+        prov = self.providers[provider]
+        if prov.kind != "openrouter" or not prov.api_key():
+            return None
+        resp = await self._client(provider).get("/key", headers=self._headers(prov))
+        if resp.status_code >= 400:
+            return {"error": f"{resp.status_code}: {_error_message(resp)[:200]}"}
+        d = resp.json().get("data", {})
+        keep = ("is_free_tier", "free_model_daily_requests", "usage", "usage_daily", "limit", "limit_remaining")
+        return {k: d.get(k) for k in keep}
+
+    async def aclose(self) -> None:
+        for c in self._clients.values():
+            await c.aclose()
+        self._clients.clear()

@@ -1,0 +1,102 @@
+"""Shared types for model calls: request, response, error, call record."""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from typing import Any, Literal, Protocol
+
+from pydantic import BaseModel, Field
+
+JsonMode = Literal["schema", "object", "prompt"]
+
+ErrorKind = Literal[
+    "rate_limit", "server", "timeout", "network", "auth", "payment", "forbidden",
+    "bad_request", "unsupported_param", "not_found", "empty", "truncated", "invalid_json",
+    "budget", "unknown",
+]
+
+RETRYABLE: set[str] = {"rate_limit", "server", "timeout", "network", "empty", "truncated"}
+# Errors where the same provider will refuse a backup model too.
+PROVIDER_WIDE: set[str] = {"auth", "payment", "forbidden"}
+
+
+def utcnow() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+class LLMRequest(BaseModel):
+    model: str
+    provider: str
+    messages: list[dict[str, Any]]
+    temperature: float = 0.5
+    max_tokens: int = 4096
+    json_mode: JsonMode = "prompt"
+    json_schema: dict[str, Any] | None = None
+    schema_name: str = "output"
+    web_search: dict[str, Any] | None = None
+    meta: dict[str, Any] = Field(default_factory=dict)  # stage, seat, round: for logs and the mock
+
+
+class LLMResponse(BaseModel):
+    content: str
+    answered_model: str | None = None
+    upstream_provider: str | None = None
+    prompt_tokens: int | None = None
+    completion_tokens: int | None = None
+    finish_reason: str | None = None
+    annotations: list[dict[str, Any]] = Field(default_factory=list)  # url_citation objects
+    cost: float | None = None
+
+
+class LLMError(Exception):
+    def __init__(
+        self,
+        kind: ErrorKind,
+        message: str,
+        status: int | None = None,
+        retry_after: float | None = None,
+    ):
+        super().__init__(message)
+        self.kind = kind
+        self.message = message[:400]
+        self.status = status
+        self.retry_after = retry_after
+
+    @property
+    def retryable(self) -> bool:
+        return self.kind in RETRYABLE
+
+    def __str__(self) -> str:
+        code = f" {self.status}" if self.status else ""
+        return f"{self.kind}{code}: {self.message}"
+
+
+class LLMClient(Protocol):
+    async def complete(self, req: LLMRequest) -> LLMResponse: ...
+
+
+class CallRecord(BaseModel):
+    """One HTTP attempt. Every attempt is logged, shown in the UI and counted in budgets."""
+
+    ts: str = Field(default_factory=utcnow)
+    session_id: str | None = None
+    round: int | None = None
+    stage: str = ""
+    seat: str = ""
+    requested_model: str
+    provider: str
+    answered_model: str | None = None
+    upstream_provider: str | None = None
+    attempt: int = 1
+    is_backup: bool = False
+    substituted: bool = False
+    json_mode: str = ""
+    latency_ms: int = 0
+    prompt_tokens: int | None = None
+    completion_tokens: int | None = None
+    status: Literal["ok", "repaired", "error", "invalid_json"] = "ok"
+    error_kind: str | None = None
+    error: str | None = None
+    http_status: int | None = None
+    json_repair: Literal["none", "local", "llm"] = "none"
+    web_search: bool = False
