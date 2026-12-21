@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field
 from .council_config import config_summary, list_configs, load_config
 from .engine.schemas import UserInput
 from .llm.client import HTTPClient
-from .llm.gateway import Gateway
+from .llm.gateway import CallLog, Gateway
 from .llm.limits import UsageTracker
 from .manager import Busy, Manager
 from .report import render_report
@@ -95,7 +95,7 @@ async def check_config(config_id: str):
         raise HTTPException(404, str(e)) from None
     client = HTTPClient(cfg.providers, timeout_s=30)
     try:
-        gw = Gateway(cfg, client, UsageTracker(manager.data_dir / "usage"), call_log=None)  # type: ignore[arg-type]
+        gw = Gateway(cfg, client, UsageTracker(manager.data_dir / "usage"), CallLog(None))
         errors = await gw.load_capabilities()
         return {"provider_errors": errors, "missing_models": gw.missing_models(),
                 "models_listed": {k: len(v) for k, v in gw.caps.items()}}

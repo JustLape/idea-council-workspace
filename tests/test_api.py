@@ -121,3 +121,14 @@ async def test_continue_rejects_wrong_state(tmp_path):
     s = m.create(IDEA, "lean", mock=True)
     with pytest.raises(ValueError):
         m.continue_session(s.id, UserInput(after_round=0))
+
+
+async def test_mock_runs_ignore_daily_quota(tmp_path):
+    clock = FakeClock()
+    m = Manager(tmp_path, sleep=clock.sleep, clock=clock)
+    for _ in range(3):  # 3 demo runs x ~40 calls > the lean 50/day quota
+        s = m.create(IDEA, "lean", mock=True)
+        m.start(s.id)
+        await asyncio.gather(*(t for t, _ in list(m.tasks.values())))
+        assert m.store.load(s.id).state == "exhausted"
+    assert m.usage.today()["total"] == 0

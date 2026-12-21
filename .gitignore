@@ -21,3 +21,6 @@ frontend/dist/
 frontend/.vite/
 .env.*
 !.env.example
+
+# Idea Council run output (personal)
+reports/

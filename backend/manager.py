@@ -164,7 +164,10 @@ class Manager:
             raise KeyError(session_id)
         cfg = load_config(s.config_id)
         if s.mock:
-            cfg.providers = {k: v.model_copy(update={"rpm_limit": 600}) for k, v in cfg.providers.items()}
+            # Fake models cost nothing: no rate limit or daily quota (the per-session cap still applies).
+            cfg.providers = {k: v.model_copy(update={"rpm_limit": 600, "max_calls_per_day": 10**6})
+                             for k, v in cfg.providers.items()}
+            cfg.budgets.max_calls_per_day = 10**6
             client: Any = MockLLM()
         elif self.client_factory:
             client = self.client_factory(cfg)

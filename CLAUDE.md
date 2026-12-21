@@ -1,166 +1,51 @@
-# CLAUDE.md - Technical Notes for LLM Council
+# CLAUDE.md - Technical notes for Idea Council
 
-This file contains technical details, architectural decisions, and important implementation notes for future development sessions.
+Idea Council is built from Karpathy's llm-council. Several models from different families critique, stress-test and
+improve an idea over rounds. Every claim carries evidence or is labelled `unverified`. The council stops when it can
+show it has run out of new, useful points, or when a budget runs out. User docs: `README_IDEA_COUNCIL.md`.
 
-## Project Overview
+## Run
 
-LLM Council is a 3-stage deliberation system where multiple LLMs collaboratively answer user questions. The key innovation is anonymized peer review in Stage 2, preventing models from playing favorites.
+- Windows: `start.bat` or `powershell -ExecutionPolicy Bypass -File .\start.ps1`. macOS/Linux: `./start.sh`.
+  - API: `uv run python -m backend.main`, on 127.0.0.1:8001 (local only).
+  - UI: `cd frontend; npm run dev`, on 127.0.0.1:5173. `/api` is proxied to 8001.
+- CLI: `uv run python -m backend.cli --idea-file idea.md --config lean --mode auto`. Add `--mock` for a free demo, `--dry-run` for cost, `--check-models` for availability.
+- Tests: `uv run pytest -q`. They are all offline and use the mock LLM and a fake clock.
+- Frontend checks: `cd frontend; npx eslint src; npm run build`.
+- Python is the system 3.14 (`[tool.uv] python-preference = "only-system"`). uv lives in `%USERPROFILE%\.local\bin`.
 
-## Architecture
+## Layout
 
-### Backend Structure (`backend/`)
+| Path | What |
+|---|---|
+| `config/*.yaml` | Councils. `council.yaml` is the default (7 seats). `lean.yaml` and `mixed.yaml` use `extends`, `enable_only` and `seat_overrides` |
+| `backend/council_config.py` | Pydantic config, YAML loading, model-family detection, diversity warnings, call estimates |
+| `backend/llm/client.py` | OpenAI-compatible HTTP client (OpenRouter, FreeLLMAPI). Maps errors to kinds; reads annotations and `X-Routed-Via` |
+| `backend/llm/gateway.py` | Every model call goes through `Gateway.call`. Covers budgets, the per-provider token bucket, the concurrency cap, timeouts, backoff on 429/5xx, the backup model (marked `substituted`), JSON mode fallback (schema, then object, then prompt), one LLM repair call, and per-attempt `CallRecord` logs |
+| `backend/llm/structured.py` | Lenient JSON extraction and repair |
+| `backend/llm/limits.py` | `TokenBucket`, `UsageTracker` (daily counts in `data/usage/`) |
+| `backend/llm/mock.py` | Deterministic fake LLM, used by tests and demo mode |
+| `backend/engine/schemas.py` | Model output schemas (lenient) and stored state (`Session`, `Point`, `Ledger`, `RoundRecord`, `Proposal`) |
+| `backend/engine/critique.py` | R0 framing (neutral third person plus ledger), R1 parallel critique, R2 anonymous peer review |
+| `backend/engine/novelty.py` | Lexical dedup, then peer votes, then one LLM judge call. Sets `new_medium_plus` per round |
+| `backend/engine/evidence.py` | R3: impossibility challenge by another seat, then the researcher's verdicts. Web search only when enabled; it is paid |
+| `backend/engine/synthesis.py` | R4: chairman verdict, ledger updates and proposal v(n+1) with a diff. User facts and evidence rulings cannot be overridden |
+| `backend/engine/loop.py` | Round loop, stop rule (`check_exhausted`), step mode, user input |
+| `backend/manager.py` | Background runs (one at a time), preflight budget, usage report, interrupted and resume |
+| `backend/store.py`, `bus.py` | Session JSON in `data/sessions/` (atomic, UUID-validated). Event bus with replay, used for SSE |
+| `backend/report.py` | Markdown exhaustion report |
+| `backend/cli.py` | Headless runner, writes to `reports/` |
+| `frontend/src` | `App.jsx`, `components/{NewIdea,SessionView,RoundView,Panels,Sidebar,common}.jsx`, `api.js` (EventSource), `live.js` |
+| `.claude/skills/idea-council/SKILL.md` | Claude Code skill: run the CLI, read the report, draft experiments |
 
-**`config.py`**
-- Contains `COUNCIL_MODELS` (list of OpenRouter model identifiers)
-- Contains `CHAIRMAN_MODEL` (model that synthesizes final answer)
-- Uses environment variable `OPENROUTER_API_KEY` from `.env`
-- Backend runs on **port 8001** (NOT 8000 - user had another app on 8000)
+These stock files are unused and kept for reference: `backend/config.py`, `openrouter.py`, `council.py`, `storage.py`, and the frontend's `ChatInterface` and `Stage1-3` components.
 
-**`openrouter.py`**
-- `query_model()`: Single async model query
-- `query_models_parallel()`: Parallel queries using `asyncio.gather()`
-- Returns dict with 'content' and optional 'reasoning_details'
-- Graceful degradation: returns None on failure, continues with successful responses
+## Invariants (keep them)
 
-**`council.py`** - The Core Logic
-- `stage1_collect_responses()`: Parallel queries to all council models
-- `stage2_collect_rankings()`:
-  - Anonymizes responses as "Response A, B, C, etc."
-  - Creates `label_to_model` mapping for de-anonymization
-  - Prompts models to evaluate and rank (with strict format requirements)
-  - Returns tuple: (rankings_list, label_to_model_dict)
-  - Each ranking includes both raw text and `parsed_ranking` list
-- `stage3_synthesize_final()`: Chairman synthesizes from all responses + rankings
-- `parse_ranking_from_text()`: Extracts "FINAL RANKING:" section, handles both numbered lists and plain format
-- `calculate_aggregate_rankings()`: Computes average rank position across all peer evaluations
-
-**`storage.py`**
-- JSON-based conversation storage in `data/conversations/`
-- Each conversation: `{id, created_at, messages[]}`
-- Assistant messages contain: `{role, stage1, stage2, stage3}`
-- Note: metadata (label_to_model, aggregate_rankings) is NOT persisted to storage, only returned via API
-
-**`main.py`**
-- FastAPI app with CORS enabled for localhost:5173 and localhost:3000
-- POST `/api/conversations/{id}/message` returns metadata in addition to stages
-- Metadata includes: label_to_model mapping and aggregate_rankings
-
-### Frontend Structure (`frontend/src/`)
-
-**`App.jsx`**
-- Main orchestration: manages conversations list and current conversation
-- Handles message sending and metadata storage
-- Important: metadata is stored in the UI state for display but not persisted to backend JSON
-
-**`components/ChatInterface.jsx`**
-- Multiline textarea (3 rows, resizable)
-- Enter to send, Shift+Enter for new line
-- User messages wrapped in markdown-content class for padding
-
-**`components/Stage1.jsx`**
-- Tab view of individual model responses
-- ReactMarkdown rendering with markdown-content wrapper
-
-**`components/Stage2.jsx`**
-- **Critical Feature**: Tab view showing RAW evaluation text from each model
-- De-anonymization happens CLIENT-SIDE for display (models receive anonymous labels)
-- Shows "Extracted Ranking" below each evaluation so users can validate parsing
-- Aggregate rankings shown with average position and vote count
-- Explanatory text clarifies that boldface model names are for readability only
-
-**`components/Stage3.jsx`**
-- Final synthesized answer from chairman
-- Green-tinted background (#f0fff0) to highlight conclusion
-
-**Styling (`*.css`)**
-- Light mode theme (not dark mode)
-- Primary color: #4a90e2 (blue)
-- Global markdown styling in `index.css` with `.markdown-content` class
-- 12px padding on all markdown content to prevent cluttered appearance
-
-## Key Design Decisions
-
-### Stage 2 Prompt Format
-The Stage 2 prompt is very specific to ensure parseable output:
-```
-1. Evaluate each response individually first
-2. Provide "FINAL RANKING:" header
-3. Numbered list format: "1. Response C", "2. Response A", etc.
-4. No additional text after ranking section
-```
-
-This strict format allows reliable parsing while still getting thoughtful evaluations.
-
-### De-anonymization Strategy
-- Models receive: "Response A", "Response B", etc.
-- Backend creates mapping: `{"Response A": "openai/gpt-5.1", ...}`
-- Frontend displays model names in **bold** for readability
-- Users see explanation that original evaluation used anonymous labels
-- This prevents bias while maintaining transparency
-
-### Error Handling Philosophy
-- Continue with successful responses if some models fail (graceful degradation)
-- Never fail the entire request due to single model failure
-- Log errors but don't expose to user unless all models fail
-
-### UI/UX Transparency
-- All raw outputs are inspectable via tabs
-- Parsed rankings shown below raw text for validation
-- Users can verify system's interpretation of model outputs
-- This builds trust and allows debugging of edge cases
-
-## Important Implementation Details
-
-### Relative Imports
-All backend modules use relative imports (e.g., `from .config import ...`) not absolute imports. This is critical for Python's module system to work correctly when running as `python -m backend.main`.
-
-### Port Configuration
-- Backend: 8001 (changed from 8000 to avoid conflict)
-- Frontend: 5173 (Vite default)
-- Update both `backend/main.py` and `frontend/src/api.js` if changing
-
-### Markdown Rendering
-All ReactMarkdown components must be wrapped in `<div className="markdown-content">` for proper spacing. This class is defined globally in `index.css`.
-
-### Model Configuration
-Models are hardcoded in `backend/config.py`. Chairman can be same or different from council members. The current default is Gemini as chairman per user preference.
-
-## Common Gotchas
-
-1. **Module Import Errors**: Always run backend as `python -m backend.main` from project root, not from backend directory
-2. **CORS Issues**: Frontend must match allowed origins in `main.py` CORS middleware
-3. **Ranking Parse Failures**: If models don't follow format, fallback regex extracts any "Response X" patterns in order
-4. **Missing Metadata**: Metadata is ephemeral (not persisted), only available in API responses
-
-## Future Enhancement Ideas
-
-- Configurable council/chairman via UI instead of config file
-- Streaming responses instead of batch loading
-- Export conversations to markdown/PDF
-- Model performance analytics over time
-- Custom ranking criteria (not just accuracy/insight)
-- Support for reasoning models (o1, etc.) with special handling
-
-## Testing Notes
-
-Use `test_openrouter.py` to verify API connectivity and test different model identifiers before adding to council. The script tests both streaming and non-streaming modes.
-
-## Data Flow Summary
-
-```
-User Query
-    ↓
-Stage 1: Parallel queries → [individual responses]
-    ↓
-Stage 2: Anonymize → Parallel ranking queries → [evaluations + parsed rankings]
-    ↓
-Aggregate Rankings Calculation → [sorted by avg position]
-    ↓
-Stage 3: Chairman synthesis with full context
-    ↓
-Return: {stage1, stage2, stage3, metadata}
-    ↓
-Frontend: Display with tabs + validation UI
-```
-
-The entire flow is async/parallel where possible to minimize latency.
+- Never read, print or log `.env` or API keys. Configs name the env var. `key_present` is the only key info exposed.
+- No silent failures. Every attempt is a `CallRecord`, written to `data/logs/` and to the session's `.calls.jsonl`. Seat failures and substitutions are counted on the session and shown in the UI and the report.
+- Source URLs a model writes itself are always `verified=False`. Only URLs that come back in web-search annotations can be verified.
+- Stop rule: `quiet_rounds` consecutive rounds with no new point of at least `min_severity`, and no high or fatal point still open that desk evidence could settle.
+- Peer-review labels come from `engine/labels.py`. They work for any number of points.
+- Paid features (web search, paid models) stay off by default. Ask the user before enabling them.
+- Keep files under 500 lines.
