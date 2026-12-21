@@ -1,0 +1,177 @@
+# Idea Council
+
+Idea Council puts an idea in front of a team of AI models from different families. Over several rounds they critique
+it, stress-test it and improve it.
+
+- Every point must show its evidence. A point without a checked source is labelled `reasoned` (argument or arithmetic only) or `unverified`.
+- The council stops only when it can show it has run out of new, useful points, or when a budget you set runs out.
+- It runs on free models by default.
+
+Built on [karpathy/llm-council](https://github.com/karpathy/llm-council). The stock 3-stage chat files are still in the repo but unused.
+
+## Quick start (Windows)
+
+1. **Install the tools.** You need Python 3.11+, [uv](https://docs.astral.sh/uv/) and Node.js 20+. uv is in `%USERPROFILE%\.local\bin`.
+2. **Get a key.** Create an OpenRouter key at https://openrouter.ai/keys. Put it in a file named `.env` in this folder. The file holds exactly one line, with no quotes, no spaces and no `export`:
+
+   ```
+   OPENROUTER_API_KEY=sk-or-v1-...
+   ```
+
+   If the server log says `python-dotenv could not parse statement starting at line 1`, that line is malformed and the key is not loaded. A stray character, a BOM or a missing `=` can cause this.
+3. **Start it.** Double-click `start.bat`, or run `powershell -ExecutionPolicy Bypass -File .\start.ps1`. The browser opens http://127.0.0.1:5173.
+4. **Try it.** Tick **Demo mode** to try everything with fake models first. It is free and makes no API calls.
+
+macOS/Linux: `./start.sh`. Everything listens on 127.0.0.1 only.
+
+## What one round does
+
+| Step | Who | What |
+|---|---|---|
+| R0 (once) | Chairman | Rewrites your idea in the neutral third person, so models don't flatter "you". Builds the **Idea Ledger**: claims C1…, assumptions A1… |
+| R1 critique | Every seat, in parallel | 3–6 points each. Each point has a type, claim, reasoning, severity, confidence, targets, evidence and the cheapest test. Each seat has its own role (Skeptic, Target user, Engineer, …) |
+| R2 peer review | Every seat | Sees the points under anonymous, shuffled labels (`X01…`; works for any count). Ranks them by specificity × severity × checkability, marks duplicates and weak evidence, and adds at most 2 new points |
+| Novelty | Code + Researcher | Removes rephrasings of earlier points: first by word overlap, then by peer duplicate votes, then by one judge call |
+| R3 evidence | Another seat + Researcher | For high, fatal and "impossible" claims, a different seat argues the strongest case that the claim is wrong. The researcher then rules **confirmed / refuted / unresolved** and says what would settle it |
+| R4 chairman | Chairman | Gives a **kill / pivot / pursue** verdict with confidence, the top risks (confirmed first), the strongest case, the refuted objections, ledger updates, revised proposal v(n+1) with a diff, and at most 5 questions for you |
+
+The next round critiques the revised proposal, with the full ledger and earlier points in view. They are trimmed when large; high and fatal points are always kept.
+
+**Stop rule.** The council stops as "exhausted" when both of these hold:
+- 2 rounds in a row produced no new point of severity ≥ medium;
+- no high or fatal point is left that desk research could still settle.
+
+Points that need real-world data are listed with their cheapest test instead.
+
+It also stops on:
+- `max_rounds`, reported as "Not exhausted…";
+- the call budget, reported as "budget";
+- the Stop button.
+
+**Modes.**
+- **Auto** runs until a stop.
+- **Step** pauses after every round. Your answers and facts become `F1, F2…` ledger items, which outrank model assumptions. You can also accept or reject the revised proposal.
+
+## Calls per round (each call is one model request)
+
+| Config | Seats | Round 1 (expected, worst case) | Later rounds | To reach "exhausted" (≥ 3 rounds) |
+|---|---|---|---|---|
+| `lean` | 4 | ~14 (32) | ~13 | **~40** |
+| `council` | 7 | ~22 (50) | ~21 | **~64** |
+| `mixed` | 7 | ~22 (50) | ~21 | ~64 |
+
+**Round 1, expected, for the full council:**
+
+| Calls | Step |
+|---|---|
+| 1 | framing |
+| 7 | critique |
+| 7 | peer review |
+| 1 | novelty judge |
+| 4 | challenges |
+| 1 | researcher |
+| 1 | chairman |
+
+**Worst case** adds a retry, a backup model and a JSON-repair call per step. The UI shows the estimate before you start, and `--dry-run` prints it.
+
+## Costs and limits (checked 2026-12-21 against OpenRouter's docs and live API; they change)
+
+- **Free models (`:free`) cost $0.** They are limited to **20 requests/minute**, and to **50 requests/day** if the account has bought less than $10 of credits ever, or **1000/day** after a one-time purchase of at least $10.
+  - On 50/day, the `lean` council fits one full run a day.
+  - With 1000/day, the full 7-seat council can do ~15 runs a day.
+  - The credits are not used up by free models. A **$10 top-up is the best value** if you use this regularly: it buys the higher daily limit, not usage.
+- The app reads OpenRouter's own count (`GET /api/v1/key`). The sidebar meter and the pre-run warning use it, and a run that would not fit asks for confirmation.
+  - If OpenRouter answers "daily quota used up" mid-run, the session stops cleanly with reason **budget**, without retrying. **Resume** continues it the next day (UTC).
+- **Web search is paid even with free models.** The `web` plugin costs per request, roughly $0.001–0.015 depending on the engine, plus per-result fees for some engines. It is **off** by default.
+  - Turning it on (`web_search.enabled: true` in a config) lets the researcher fetch sources. Only URLs that come back from the search are marked `verified`.
+  - Ask yourself whether it is worth it. Expect ≤ 1 search per round.
+- Free model lists change. Before a run, click **Check models are available** in the UI, or run `--check-models`. Every seat has a backup model, and when it is used, it is shown as a substitution.
+
+## Choosing models (`config/*.yaml`)
+
+- A **provider** is a base URL plus the name of an env var holding the key. Any OpenAI-compatible endpoint works without code changes. Examples: OpenRouter, or FreeLLMAPI at `http://localhost:3001/v1`.
+- A **seat** has `id`, `model`, `provider`, `role_prompt`, `temperature`, `enabled`, and a `backup_model`.
+- The **chairman** should be the strongest model you have. The **researcher** should be careful and low-temperature.
+- **Diversity.** Different model families make different mistakes, so seats should not share a family. The UI and the config loader warn when two seats do; the default 7-seat council warns about two pairs, because the free catalogue is small. `lean` uses 4 distinct families.
+- **JSON.** Models that support `structured_outputs` get a strict JSON schema. Others get JSON mode or prompt-only JSON. Every reply is validated, repaired locally if possible, and otherwise retried once with the error shown to the model.
+- Make your own config with `extends: council.yaml` plus `enable_only: [...]` and `seat_overrides: {...}`. See `lean.yaml` and `mixed.yaml`.
+
+### More families for free: FreeLLMAPI (optional)
+
+[FreeLLMAPI](https://github.com/tashfeenahmed/freellmapi) is a local router (MIT licence, "personal experimentation only"). It pools the free tiers of Google, Groq, Mistral and others behind one OpenAI-compatible endpoint.
+
+**Set-up:**
+1. Install its Windows app or run it with Docker.
+2. Add your own free provider keys in its dashboard. You sign up with each provider yourself.
+3. Copy its unified key to `.env` as `LOCAL_ROUTER_API_KEY=freellmapi-...`.
+4. Pick the **Mixed council**.
+
+**Caveats:**
+- The model IDs in `mixed.yaml` are **unverified** until you run **Check models** with FreeLLMAPI running.
+- Each of those seats falls back to an OpenRouter model if FreeLLMAPI fails.
+- Read each provider's terms. Some free tiers are evaluation-only.
+
+## Command line and Claude Code
+
+```
+uv run python -m backend.cli --idea-file idea.md --config lean --mode auto      # real run
+uv run python -m backend.cli --idea "..." --config lean --mock                 # free demo
+uv run python -m backend.cli --config council --dry-run                       # cost only
+uv run python -m backend.cli --config council --check-models                  # are models listed?
+```
+
+- Reports go to `reports/YYYY-MM-DD-<slug>.md`. The run also appears in the web UI.
+- Step mode works in an interactive terminal.
+- Exit codes:
+
+  | Code | Meaning |
+  |---|---|
+  | 0 | Finished |
+  | 1 | Error |
+  | 2 | Refused: over budget, no key or bad input |
+
+The Claude Code skill `.claude/skills/idea-council/SKILL.md` does the rest of the loop:
+1. Checks the cost and asks you first.
+2. Runs the CLI.
+3. Reads the report.
+4. Drafts cheap experiments for points that need real-world data.
+5. Researches points that are still open.
+
+## Reliability
+
+- **Rate limits.** A concurrency cap (`max_parallel`) plus a token bucket per provider (`rpm_limit`, default 20).
+- **Retries.** Exponential backoff with jitter on 429/5xx, honouring `Retry-After`. Each call has a timeout. A call is retried once, then the backup model is used, and that is marked visibly.
+- **Logs.** Every attempt is logged: `data/logs/calls-YYYY-MM-DD.jsonl` and `data/sessions/<id>.calls.jsonl`. The log records the requested and answering model, latency, tokens, status, any JSON repair, and the error. The UI's **Calls** tab and the report show the same data.
+- **Budgets.**
+
+  | Budget | Default |
+  |---|---|
+  | `max_rounds` | 6 |
+  | `max_calls_per_session` | 160 |
+  | `max_calls_per_day` | 1000, and per provider |
+
+  Daily counts are in UTC and persist in `data/usage/`. Demo runs are counted separately and never touch the real quota.
+- **Sessions.** Sessions persist as JSON. A server restart marks a running session `interrupted`; **Resume** continues it. **Export Markdown** downloads the report.
+
+## Tests
+
+`uv run pytest -q` runs 94 offline tests on a fake LLM and a fake clock. They cover:
+- JSON repair;
+- labels for more than 26 items;
+- novelty dedup;
+- the stop rule;
+- budgets, the rate limiter, retries and backoff, and backup substitution;
+- daily-quota stops;
+- API, CLI and step mode;
+- a mock end-to-end run that is exhausted after exactly 3 rounds.
+
+Frontend checks: `cd frontend; npx eslint src; npm run build`.
+
+## Known limitations
+
+- **"Verified" needs paid web search.** Without it, the best a point can be is `reasoned`, and the report says so.
+- **Mixed free-model quality.** Free models vary in quality and can disappear. Small models sometimes give vague points; the peer review and the novelty filter catch some of this, not all.
+- **Shared families.** The full council shares families (Google ×2, NVIDIA ×2) because the free catalogue is small.
+- **Imperfect novelty detection.** It is word-based plus one LLM judge. Two different points phrased alike may be merged; the report lists every merge, so you can check.
+- **One run at a time.** On purpose, so two runs never fight over the same rate limit.
+- **Estimates.** Call counts are estimates. Retries and repairs add calls; the session cap is the hard limit.
