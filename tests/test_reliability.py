@@ -160,3 +160,49 @@ def test_upstream_errors_are_classified():
     assert classify_status(429, "z-ai/glm-5.3:free is temporarily rate-limited upstream") == "upstream_busy"
     assert classify_status(400, "Function id 'x': DEGRADED function cannot be invoked") == "unavailable"
     assert classify_status(400, "invalid messages") == "bad_request"
+
+
+async def test_refusals_that_never_reached_a_model_are_not_counted(make_ctx):
+    from backend.engine.critique import run_framing
+
+    plan = {("framing", "chairman", 0): ["upstream_busy", "unavailable"]}
+    c = make_ctx(mock=MockLLM(fail_plan=plan))
+    await run_framing(c)
+    recs = c.gw.records
+    assert [r.billed for r in recs] == [False, False, True]
+    assert c.gw.session_calls == 1 and c.gw.usage.today()["total"] == 1
+
+
+async def test_empty_answer_retries_with_less_reasoning(make_ctx):
+    from backend.engine.critique import run_framing
+
+    c = make_ctx(mock=MockLLM(fail_plan={("framing", "chairman", 0): ["truncated"]}))
+    chair = c.cfg.chairman.model
+    c.gw.caps = {"openrouter": {chair: ["reasoning", "response_format"]}}
+    await run_framing(c)
+    efforts = [(r.requested_model, r.reasoning_effort, r.status) for r in c.gw.records]
+    assert efforts[0] == (chair, "medium", "error") and efforts[1][:2] == (chair, "low")
+
+
+async def test_empty_answer_without_reasoning_control_moves_on(make_ctx):
+    from backend.engine.critique import run_framing
+
+    c = make_ctx(mock=MockLLM(fail_plan={("framing", "chairman", 0): ["truncated"]}))
+    await run_framing(c)
+    tried = [r.requested_model for r in c.gw.records]
+    assert tried[0] != tried[1]  # identical request is not repeated (it would be billed again)
+
+
+async def test_everything_busy_waits_and_tries_again(make_ctx):
+    from backend.engine.critique import run_framing
+
+    c = make_ctx()
+    n = len(c.cfg.chairman.chain())
+    c = make_ctx(mock=MockLLM(fail_plan={("framing", "chairman", 0): ["upstream_busy"] * n}))
+    events = []
+    c.gw.on_event = events.append
+    await run_framing(c)
+    waits = [e["seconds"] for e in events if e["type"] == "waiting"]
+    assert waits == [20.0]
+    assert c.session.idea_neutral  # framing succeeded after the wait
+    assert c.gw.session_calls == 1

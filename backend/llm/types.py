@@ -20,6 +20,11 @@ RETRYABLE: set[str] = {"rate_limit", "server", "timeout", "network", "empty", "t
 # Model-specific trouble upstream (free endpoints are shared): skip to the next model at once
 # and avoid this model for a while, instead of retrying it and burning quota.
 MODEL_COOLDOWN_S: dict[str, float] = {"upstream_busy": 120, "unavailable": 900}
+# Refusals that never reached a model: not counted against budgets.
+NOT_BILLED: set[str] = {"upstream_busy", "unavailable", "rate_limit", "quota", "auth", "payment", "forbidden",
+                        "network", "not_found", "unsupported_param"}
+# Failures for which waiting and trying the whole chain again is worth it (they cost nothing).
+WAIT_AND_RETRY: set[str] = {"upstream_busy", "unavailable", "rate_limit"}
 PROVIDER_WIDE: set[str] = {"auth", "payment", "forbidden", "quota"}  # quota = provider's daily allowance used up
 
 
@@ -32,7 +37,8 @@ class LLMRequest(BaseModel):
     provider: str
     messages: list[dict[str, Any]]
     temperature: float = 0.5
-    max_tokens: int = 4096
+    max_tokens: int = 16000
+    reasoning_effort: str | None = None  # OpenRouter `reasoning.effort`, only for models that support it
     json_mode: JsonMode = "prompt"
     json_schema: dict[str, Any] | None = None
     schema_name: str = "output"
@@ -79,9 +85,11 @@ class LLMClient(Protocol):
 
 
 class CallRecord(BaseModel):
-    """One HTTP attempt. Every attempt is logged, shown in the UI and counted in budgets."""
+    """One HTTP attempt. Every attempt is logged and shown in the UI; `billed` attempts count in budgets."""
 
     ts: str = Field(default_factory=utcnow)
+    billed: bool = True  # False when the request never reached a model (busy/degraded/network refusal)
+    reasoning_effort: str | None = None
     session_id: str | None = None
     round: int | None = None
     stage: str = ""

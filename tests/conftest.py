@@ -49,3 +49,17 @@ def make_ctx(tmp_path):
         ctx.clock = clock  # type: ignore[attr-defined]
         return ctx
     return _make
+
+
+@pytest.fixture(autouse=True)
+def _offline(monkeypatch):
+    """Tests never see the user's real keys and never call a provider."""
+    from backend.manager import Manager
+
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    monkeypatch.delenv("LOCAL_ROUTER_API_KEY", raising=False)
+
+    async def _no_status(self):
+        return None
+
+    monkeypatch.setattr(Manager, "openrouter_status", _no_status)

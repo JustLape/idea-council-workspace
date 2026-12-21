@@ -115,6 +115,10 @@ class UsageTracker:
                 f"daily limit for provider '{provider}' reached ({used}/{provider_limit} calls today, UTC)",
             )
 
+    def refund(self, provider: str) -> None:
+        """Undo one reserved call that never reached a model."""
+        self.add(provider, -1)
+
     def add(self, provider: str, n: int = 1) -> None:
         data = self._load()
         data["total"] += n

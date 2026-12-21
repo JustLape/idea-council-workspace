@@ -125,6 +125,8 @@ class HTTPClient:
             if req.json_mode in ("schema", "object"):
                 # Otherwise the schema can be silently dropped by providers that lack it.
                 payload["provider"] = {"require_parameters": True}
+            if req.reasoning_effort:
+                payload["reasoning"] = {"effort": req.reasoning_effort}
             if req.web_search:
                 plugin = {"id": "web", **{k: v for k, v in req.web_search.items() if v is not None}}
                 payload["plugins"] = [plugin]

@@ -81,6 +81,8 @@ class MockLLM:
                 raise LLMError("server", "mock 502", 502)
             if action == "auth":
                 raise LLMError("auth", "mock 401", 401)
+            if action == "truncated":
+                raise LLMError("truncated", "model returned no text (finish_reason=length)", 200)
             if action == "upstream_busy":
                 raise LLMError("upstream_busy", "mock 429: temporarily rate-limited upstream", 429)
             if action == "unavailable":

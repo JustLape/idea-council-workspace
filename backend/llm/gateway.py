@@ -23,7 +23,7 @@ from pydantic import BaseModel
 from ..council_config import CouncilConfig, ModelRole
 from .limits import BudgetExceeded, Sleep, TokenBucket, UsageTracker, utc_day
 from .structured import parse_structured, repair_prompt
-from .types import MODEL_COOLDOWN_S, PROVIDER_WIDE, CallRecord, JsonMode, LLMClient, LLMError, LLMRequest
+from .types import MODEL_COOLDOWN_S, NOT_BILLED, PROVIDER_WIDE, WAIT_AND_RETRY, CallRecord, JsonMode, LLMClient, LLMError, LLMRequest
 
 log = logging.getLogger("idea_council.calls")
 T = TypeVar("T", bound=BaseModel)
@@ -144,6 +144,10 @@ class Gateway:
             return "object"
         return "prompt"
 
+    def _supports(self, provider: str, model: str, param: str) -> bool:
+        """True if the provider's model list says the model accepts this request parameter."""
+        return param in (self.caps.get(provider, {}).get(model) or [])
+
     # ------------------------------------------------------------------ core
 
     def _budget_check(self, provider: str) -> None:
@@ -172,6 +176,8 @@ class Gateway:
         await self._buckets[req.provider].acquire()
         async with self._sem:
             self._budget_check(req.provider)  # re-check: parallel calls may have used it up
+            # Reserve the call first (parallel calls must not overshoot the budget) and refund it
+            # if the request never reached a model: OpenRouter does not bill those (seen 2026-12-21).
             self.session_calls += 1
             self.usage.add(req.provider)
             start = time.perf_counter()
@@ -181,6 +187,12 @@ class Gateway:
                 )
             except asyncio.TimeoutError:
                 raise LLMError("timeout", f"no answer within {self.cfg.budgets.call_timeout_s:.0f}s") from None
+            except LLMError as e:
+                if e.kind in NOT_BILLED:
+                    rec.billed = False
+                    self.session_calls -= 1
+                    self.usage.refund(req.provider)
+                raise
             finally:
                 rec.latency_ms = int((time.perf_counter() - start) * 1000)
         return resp
@@ -195,90 +207,115 @@ class Gateway:
         web_search: dict[str, Any] | None = None,
     ) -> CallResult:
         """Call a role's model (then its backup). With out_cls, returns a validated object."""
-        candidates = role.chain()
-        now = self._clock()
-        cooling = [c for c in candidates if self._cool.get((c[1], c[0]), 0) > now]
-        if cooling and len(cooling) < len(candidates):
-            for model, provider, _ in cooling:
-                self.on_event({"type": "skip", "model": model, "provider": provider, **ctx,
-                               "reason": self._cool_reason.get((provider, model), "recent upstream failure")})
-            candidates = [c for c in candidates if c not in cooling]
+        chain = role.chain()
         result = CallResult(ok=False, requested_model=role.model, provider=role.provider)
         provider_dead: set[str] = set()
         last_err: LLMError | None = None
         mine: list[CallRecord] = []
         result.records = mine
+        waits = [0.0, *self.cfg.budgets.upstream_patience_s]
 
-        for model, provider, is_backup in candidates:
-            if provider in provider_dead or not self.cfg.providers[provider].enabled:
-                continue
-            mode = self.json_mode_for(role, model, provider) if out_cls else "prompt"
-            convo = list(messages)
-            attempt = 0
-            repaired_once = False
-            while True:
-                attempt += 1
-                req = LLMRequest(
-                    model=model, provider=provider, messages=convo, temperature=role.temperature,
-                    max_tokens=role.max_tokens, json_mode=mode,
-                    json_schema=out_cls.model_json_schema() if out_cls and mode == "schema" else None,
-                    schema_name=(out_cls.__name__ if out_cls else "output"),
-                    web_search=web_search, meta=dict(ctx),
-                )
-                rec = CallRecord(
-                    session_id=ctx.get("session_id"), round=ctx.get("round"), stage=ctx.get("stage", ""),
-                    seat=ctx.get("seat", ""), requested_model=model, provider=provider, attempt=attempt,
-                    is_backup=is_backup, substituted=is_backup, json_mode=mode,
-                    web_search=bool(web_search),
-                )
-                try:
-                    resp = await self._attempt(req, rec)
-                except BudgetExceeded as e:
-                    if e.scope == "provider_daily":
-                        provider_dead.add(provider)
-                        last_err = LLMError("budget", e.message)
+        for n_wait, wait in enumerate(waits):
+            candidates = chain
+            if wait:
+                # Every model was busy or down upstream. Those refusals cost nothing, so wait and retry.
+                self.on_event({"type": "waiting", "seconds": wait, **ctx,
+                               "reason": f"all models for this step are busy upstream ({last_err})"[:240]})
+                await self._sleep(wait)
+                for model, provider, _ in chain:
+                    self._cool.pop((provider, model), None)
+            else:
+                now = self._clock()
+                cooling = [c for c in chain if self._cool.get((c[1], c[0]), 0) > now]
+                if cooling and len(cooling) < len(chain):
+                    for model, provider, _ in cooling:
+                        self.on_event({"type": "skip", "model": model, "provider": provider, **ctx,
+                                       "reason": self._cool_reason.get((provider, model), "recent upstream failure")})
+                    candidates = [c for c in chain if c not in cooling]
+
+            for model, provider, is_backup in candidates:
+                if provider in provider_dead or not self.cfg.providers[provider].enabled:
+                    continue
+                mode = self.json_mode_for(role, model, provider) if out_cls else "prompt"
+                effort = role.reasoning_effort if self._supports(provider, model, "reasoning") else None
+                convo = list(messages)
+                attempt = 0
+                repaired_once = False
+                while True:
+                    attempt += 1
+                    req = LLMRequest(
+                        model=model, provider=provider, messages=convo, temperature=role.temperature,
+                        max_tokens=role.max_tokens, reasoning_effort=effort, json_mode=mode,
+                        json_schema=out_cls.model_json_schema() if out_cls and mode == "schema" else None,
+                        schema_name=(out_cls.__name__ if out_cls else "output"),
+                        web_search=web_search, meta=dict(ctx),
+                    )
+                    rec = CallRecord(
+                        session_id=ctx.get("session_id"), round=ctx.get("round"), stage=ctx.get("stage", ""),
+                        seat=ctx.get("seat", ""), requested_model=model, provider=provider, attempt=attempt,
+                        is_backup=is_backup, substituted=is_backup, json_mode=mode,
+                        web_search=bool(web_search), reasoning_effort=effort,
+                    )
+                    try:
+                        resp = await self._attempt(req, rec)
+                    except BudgetExceeded as e:
+                        if e.scope == "provider_daily":
+                            provider_dead.add(provider)
+                            last_err = LLMError("budget", e.message)
+                            break
+                        raise
+                    except LLMError as e:
+                        rec.status, rec.error_kind, rec.error, rec.http_status = "error", e.kind, str(e), e.status
+                        self._record(rec, mine)
+                        last_err = e
+                        if e.kind == "unsupported_param" and mode in _DEGRADE:
+                            mode = _DEGRADE[mode]
+                            self._mode_override[(provider, model)] = mode
+                            continue
+                        if e.kind == "truncated":
+                            # The model spent its whole output budget (usually on reasoning). Repeating the
+                            # same request would just be billed again: retry once with less reasoning.
+                            if effort not in (None, "low") and attempt <= self.cfg.budgets.max_retries:
+                                effort = "low"
+                                continue
+                            break
+                        if e.retryable and attempt <= self.cfg.budgets.max_retries:
+                            await self._sleep(self._backoff(attempt, e))
+                            continue
+                        if e.kind in PROVIDER_WIDE:
+                            provider_dead.add(provider)
+                        if e.kind in MODEL_COOLDOWN_S:
+                            self._cool[(provider, model)] = self._clock() + MODEL_COOLDOWN_S[e.kind]
+                            self._cool_reason[(provider, model)] = f"{e.kind}: {str(e)[:120]}"
                         break
-                    raise
-                except LLMError as e:
-                    rec.status, rec.error_kind, rec.error, rec.http_status = "error", e.kind, str(e), e.status
-                    self._record(rec, mine)
-                    last_err = e
-                    if e.kind == "unsupported_param" and mode in _DEGRADE:
-                        mode = _DEGRADE[mode]
-                        self._mode_override[(provider, model)] = mode
-                        continue
-                    if e.retryable and attempt <= self.cfg.budgets.max_retries:
-                        await self._sleep(self._backoff(attempt, e))
-                        continue
-                    if e.kind in PROVIDER_WIDE:
-                        provider_dead.add(provider)
-                    if e.kind in MODEL_COOLDOWN_S:
-                        self._cool[(provider, model)] = self._clock() + MODEL_COOLDOWN_S[e.kind]
-                        self._cool_reason[(provider, model)] = f"{e.kind}: {str(e)[:120]}"
-                    break
 
-                rec.answered_model = resp.answered_model or model
-                rec.upstream_provider = resp.upstream_provider
-                rec.prompt_tokens, rec.completion_tokens = resp.prompt_tokens, resp.completion_tokens
-                if out_cls is None:
+                    rec.answered_model = resp.answered_model or model
+                    rec.upstream_provider = resp.upstream_provider
+                    rec.prompt_tokens, rec.completion_tokens = resp.prompt_tokens, resp.completion_tokens
+                    if out_cls is None:
+                        self._record(rec, mine)
+                        return self._success(result, resp, None, model, provider, is_backup)
+                    obj, perr, local = parse_structured(resp.content, out_cls)
+                    if obj is not None:
+                        rec.status = "repaired" if (local or repaired_once) else "ok"
+                        rec.json_repair = "llm" if repaired_once else ("local" if local else "none")
+                        self._record(rec, mine)
+                        return self._success(result, resp, obj, model, provider, is_backup)
+                    rec.status, rec.error_kind, rec.error = "invalid_json", "invalid_json", perr
                     self._record(rec, mine)
-                    return self._success(result, resp, None, model, provider, is_backup)
-                obj, perr, local = parse_structured(resp.content, out_cls)
-                if obj is not None:
-                    rec.status = "repaired" if (local or repaired_once) else "ok"
-                    rec.json_repair = "llm" if repaired_once else ("local" if local else "none")
-                    self._record(rec, mine)
-                    return self._success(result, resp, obj, model, provider, is_backup)
-                rec.status, rec.error_kind, rec.error = "invalid_json", "invalid_json", perr
-                self._record(rec, mine)
-                last_err = LLMError("invalid_json", perr or "invalid JSON")
-                if repaired_once:
-                    break
-                repaired_once = True
-                convo = list(messages) + [
-                    {"role": "assistant", "content": resp.content[:8000]},
-                    {"role": "user", "content": repair_prompt(perr or "invalid JSON", example)},
-                ]
+                    last_err = LLMError("invalid_json", perr or "invalid JSON")
+                    if repaired_once:
+                        break
+                    repaired_once = True
+                    convo = list(messages) + [
+                        {"role": "assistant", "content": resp.content[:8000]},
+                        {"role": "user", "content": repair_prompt(perr or "invalid JSON", example)},
+                    ]
+
+            if last_err is None or last_err.kind not in WAIT_AND_RETRY or n_wait == len(waits) - 1:
+                break
+            if all(p in provider_dead for _, p, _ in chain):
+                break
 
         if last_err is not None and last_err.kind == "quota" and all(p in provider_dead for _, p, _ in candidates):
             # Every provider this role can use says today's allowance is gone: stop cleanly as a budget stop.

@@ -54,6 +54,8 @@ def format_event(ev: dict) -> str | None:
     if t == "call" and ev["record"]["status"] in ("error", "invalid_json"):
         r = ev["record"]
         return f"  call error: {r.get('seat') or r.get('stage')} {r.get('requested_model')} attempt {r.get('attempt')}: {r.get('error')}"
+    if t == "waiting":
+        return f"  waiting {ev.get('seconds'):.0f}s: {ev.get('reason')}"
     if t == "skip":
         return f"  skipping {ev.get('model')} for now ({ev.get('reason')})"
     if t == "warning":

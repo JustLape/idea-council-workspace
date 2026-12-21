@@ -80,7 +80,9 @@ class ModelRole(BaseModel):
     backup_provider: str | None = None
     fallbacks: list[str] = Field(default_factory=list)  # tried after the backup, on the backup's provider
     temperature: float = Field(0.5, ge=0.0, le=2.0)
-    max_tokens: int = Field(4096, ge=256)
+    # Reasoning models spend part of max_tokens thinking; too little leaves an empty answer.
+    max_tokens: int = Field(16000, ge=256)
+    reasoning_effort: Literal["low", "medium", "high"] | None = "medium"
     family: str | None = None  # override automatic family detection
     json_mode: Literal["auto", "schema", "object", "prompt"] = "auto"
 
@@ -127,6 +129,8 @@ class Budgets(BaseModel):
     backoff_max_s: float = Field(60, ge=0)
     max_challenges_per_round: int = Field(4, ge=0, le=20)
     max_evidence_attempts_per_point: int = Field(2, ge=1, le=5)
+    # When every model a role may use is busy upstream (free, not billed), wait and try again.
+    upstream_patience_s: list[float] = Field(default_factory=lambda: [20.0, 60.0])
 
 
 class StopRule(BaseModel):
