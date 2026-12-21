@@ -115,6 +115,8 @@ uv run python -m backend.audition --config paid --session <session-id> --allow-p
 - The report (`reports/audition-*.md`) ranks the models per seat and suggests a seating with **one family per seat** (best total score, not seat-by-seat greedy) and two backups of other families each. `--write-config NAME` saves it as `config/NAME.yaml`, which extends the audited config.
 - `--session <id>` reuses that run's framing (one call fewer) and, when it has a critique round, also auditions **chairman** candidates on the synthesis task. The researcher is not auditioned.
 - Size and cost (2026-12-21): `council` 46 calls (free, needs the 1000/day limit); `paid` 106 calls, about $0.82 (120 calls, ~$0.93 with the chairman), stopping at the $1 cap; `--max-usd` raises it. Narrow it with `--seats` and `--models`. `--mock` tries the tool for free.
+- Judges never rank answers from their own model family. If there are fewer families than seats, a family gets at most its fair share of seats.
+- `--reuse data/auditions/<file>.json` keeps the successful answers of an earlier audition (no new calls for them), asks only the missing models, and judges everything again.
 - One idea and one answer per model is a small sample: trust clear gaps, not small ones.
 
 ### More families for free: FreeLLMAPI (optional)

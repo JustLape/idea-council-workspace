@@ -14,6 +14,7 @@ One idea and one run per model is a small sample: the scores show clear gaps, no
 from __future__ import annotations
 
 import asyncio
+import math
 import random
 import re
 from dataclasses import dataclass, field
@@ -181,9 +182,10 @@ def assign_seats(seats: list[str], score: dict[tuple[str, str], float], families
     seats = [s for s in seats if options[s]]
     best: dict[str, Any] = {"total": -1.0, "pick": {}}
     bound = [sum(options[s][0][1] for s in seats[i:]) for i in range(len(seats))] + [0.0]
-    unique = len({families[m] for s in seats for m, _ in options[s]}) >= len(seats)
+    n_fams = len({families[m] for s in seats for m, _ in options[s]})
+    cap = max(1, math.ceil(len(seats) / max(n_fams, 1)))  # 1 when there are enough families
 
-    def dfs(i: int, used: set[str], total: float, pick: dict[str, str]) -> None:
+    def dfs(i: int, used: dict[str, int], total: float, pick: dict[str, str]) -> None:
         if total + bound[i] <= best["total"]:
             return
         if i == len(seats):
@@ -191,13 +193,13 @@ def assign_seats(seats: list[str], score: dict[tuple[str, str], float], families
             return
         for m, v in options[seats[i]]:
             fam = families[m]
-            if unique and fam in used:
+            if used.get(fam, 0) >= cap:
                 continue
             pick[seats[i]] = m
-            dfs(i + 1, used | {fam}, total + v, pick)
+            dfs(i + 1, {**used, fam: used.get(fam, 0) + 1}, total + v, pick)
             del pick[seats[i]]
 
-    dfs(0, set(), 0.0, {})
+    dfs(0, {}, 0.0, {})
     return best["pick"]
 
 
@@ -236,9 +238,10 @@ async def _call(c: Ctx, role: ModelRole, model: str, provider: str, messages: li
 
 
 async def run_task(c: Ctx, task: str, models: dict[str, str], judges: dict[str, str], rnd: RoundRecord | None = None,
-                   on_done=None) -> list[Entry]:
+                   on_done=None, reuse: dict[str, Entry] | None = None) -> list[Entry]:
     """All candidates do one seat's task (or the chairman's synthesis), then the judges rank them.
-    models and judges map model id -> provider name."""
+    models and judges map model id -> provider name. Successful answers in `reuse` (model -> Entry,
+    from an earlier audition) are not asked again, only judged again with the new ones."""
     s, cfg = c.session, c.cfg
     is_chair = task == "chairman"
     role: ModelRole = cfg.chairman if is_chair else next(x for x in cfg.seats if x.id == task)
@@ -269,23 +272,30 @@ async def run_task(c: Ctx, task: str, models: dict[str, str], judges: dict[str, 
             on_done(e)
         return e
 
-    entries = await gather_or_stop([one(m, p) for m, p in models.items()])
+    old = {m: e for m, e in (reuse or {}).items() if e.ok and m in models}
+    for e in old.values():
+        e.judge, e.judge_votes, e.comments = None, [], []
+        e.rule = (synthesis_rule_score(e.synthesis, set(s.points)) if e.synthesis is not None
+                  else critique_rule_score(e.points, ledger_ids))
+    fresh = await gather_or_stop([one(m, p) for m, p in models.items() if m not in old])
+    entries = [*old.values(), *fresh]
     if not is_chair:
         mark_unique(entries, ledger_ids)
     good = [e for e in entries if e.ok]
     if len(good) >= 2:
         for judge, jprov in judges.items():
-            order = list(good)
+            # A judge never ranks answers from its own family (no voting for itself or a sibling).
+            order = [e for e in good if e.family != model_family(judge)]
+            if len(order) < 2:
+                continue
             random.Random(f"{s.id}:{task}:{judge}").shuffle(order)
             labels = {f"C{i + 1}": e for i, e in enumerate(order)}
-            out, _err, cost, _ = await _call(
+            out, _err, _cost, _ = await _call(
                 c, cfg.chairman, judge, jprov, judge_messages(s, task, "" if is_chair else role.role_prompt,
                                                        list(labels.items())),
                 RankOut, "audition_judge", task, RANK_EXAMPLE, 0)
             if out is not None:
                 apply_ranking(out, labels)
-            for e in good:  # judging cost is shared by the answers it ranked
-                e.cost += cost / len(good)
     for e in good:
         if e.judge_votes:
             e.judge = round(sum(e.judge_votes) / len(e.judge_votes), 3)

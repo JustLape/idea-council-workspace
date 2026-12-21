@@ -29,7 +29,7 @@ from .council_config import CONFIG_DIR, CouncilConfig, list_configs, load_config
 from .engine.audition import Entry, assign_seats, backups_for, chair_round, framed_copy, run_task
 from .engine.context import Ctx, EngineError
 from .engine.critique import run_framing
-from .engine.schemas import Session
+from .engine.schemas import CritiqueOut, Session, SynthesisOut
 from .llm.client import HTTPClient
 from .llm.gateway import CallLog, Gateway
 from .llm.limits import BudgetExceeded, UsageTracker
@@ -56,12 +56,32 @@ def candidate_pool(cfg: CouncilConfig) -> dict[str, str]:
     return pool
 
 
+def load_reuse(path: str) -> dict[str, dict[str, Entry]]:
+    """Successful answers from an earlier audition's JSON (data/auditions/*.json): task -> model -> Entry."""
+    raw = json.loads(Path(path).read_text(encoding="utf-8"))["results"]
+    out: dict[str, dict[str, Entry]] = {}
+    for task, entries in raw.items():
+        for d in entries:
+            if not d.get("ok"):
+                continue
+            e = Entry(task=task, model=d["model"], family=d["family"], ok=True, cost=d.get("cost", 0.0),
+                      latency_ms=d.get("latency_ms", 0))
+            if d.get("synthesis"):
+                e.synthesis = SynthesisOut.model_validate(d["synthesis"])
+            else:
+                e.points = CritiqueOut.model_validate({"points": d["points"]}).points
+            out.setdefault(task, {})[e.model] = e
+    return out
+
+
 def plan(cfg: CouncilConfig, seats: list[str], models: dict[str, str], judges: dict[str, str],
-         framing: bool, chair: bool) -> dict[str, Any]:
-    tasks = len(seats) + (1 if chair else 0)
-    calls = (1 if framing else 0) + tasks * (len(models) + len(judges))
+         framing: bool, chair: bool, reuse: dict[str, dict[str, Entry]] | None = None) -> dict[str, Any]:
+    tasks = [*seats, *(["chairman"] if chair else [])]
+    to_call = {t: [m for m in models if m not in (reuse or {}).get(t, {})] for t in tasks}
+    calls = (1 if framing else 0) + sum(len(v) + len(judges) for v in to_call.values())
     return {"seats": seats, "models": list(models), "judges": list(judges), "chair": chair,
-            "framing_call": framing, "calls": calls}
+            "framing_call": framing, "to_call": to_call, "reused": sum(len(v) for v in (reuse or {}).values()),
+            "calls": calls}
 
 
 async def estimate_cost(m: Manager, cfg: CouncilConfig, p: dict[str, Any], pool: dict[str, str]) -> float | None:
@@ -69,14 +89,14 @@ async def estimate_cost(m: Manager, cfg: CouncilConfig, p: dict[str, Any], pool:
     if all(is_free_model(x) for x in [*p["models"], *p["judges"]]):
         return 0.0
     prices = await m.model_prices(cfg)
-    tasks = len(p["seats"]) + (1 if p["chair"] else 0)
     total = 0.0
-    for model in [*p["models"], *p["judges"]]:
-        c = call_cost(price_of(prices, pool.get(model, "openrouter"), model),
-                      TYPICAL_PROMPT_TOKENS, TYPICAL_COMPLETION_TOKENS)
-        if c is None:
-            return None
-        total += c * tasks
+    for models in p["to_call"].values():
+        for model in [*models, *p["judges"]]:
+            c = call_cost(price_of(prices, pool.get(model, "openrouter"), model),
+                          TYPICAL_PROMPT_TOKENS, TYPICAL_COMPLETION_TOKENS)
+            if c is None:
+                return None
+            total += c
     return round(total, 4)
 
 
@@ -98,21 +118,22 @@ def report(cfg: CouncilConfig, base: Session, results: dict[str, list[Entry]], s
              " families are averaged.", ""]
     if stopped:
         lines += [f"**Stopped early:** {stopped}. Seats not reached are missing below.", ""]
-    lines += ["## Suggested seating", "", "| Seat | Now | Suggested | Score | Backups |", "|---|---|---|---|---|"]
+    lines += ["## Suggested seating", "", "| Seat | Now | Suggested | Score | $/answer | Backups |",
+              "|---|---|---|---|---|---|"]
     for task, rec in seating.items():
         lines.append(f"| {task} | {_short(rec['now'])} | **{_short(rec['model'])}** ({rec['family']}) | "
-                     f"{rec['score']:.2f} | {', '.join(_short(b) for b in rec['backups']) or '-'} |")
+                     f"{rec['score']:.2f} | {rec['cost']:.4f} | {', '.join(_short(b) for b in rec['backups']) or '-'} |")
     lines += ["", "The researcher is not auditioned (its job needs challenged points); it stays as configured.", ""]
     for task, entries in results.items():
-        lines += [f"## {task}", "", "| Rank | Model | Family | Score | Rules | Judges | Points | Unique | Time | Note |",
-                  "|---|---|---|---|---|---|---|---|---|---|"]
+        lines += [f"## {task}", "", "| Rank | Model | Family | Score | Rules | Judges | Points | Unique | Time | $/answer | Note |",
+                  "|---|---|---|---|---|---|---|---|---|---|---|"]
         ranked = sorted(entries, key=lambda e: -e.score)
         for i, e in enumerate(ranked, 1):
             judge = f"{e.judge:.2f}" if e.judge is not None else "-"
             n = len(e.points) if e.synthesis is None else len(e.synthesis.top_risks)
             note = (e.error or "")[:80] if not e.ok else "; ".join(e.comments)[:120]
             lines.append(f"| {i} | {_short(e.model)} | {e.family} | {e.score:.2f} | {e.rule:.2f} | {judge} | "
-                         f"{n if e.ok else '-'} | {e.unique if e.ok else '-'} | {e.latency_ms / 1000:.0f}s | "
+                         f"{n if e.ok else '-'} | {e.unique if e.ok else '-'} | {e.latency_ms / 1000:.0f}s | {e.cost:.4f} | "
                          f"{note.replace('|', '/')} |")
         lines.append("")
     return "\n".join(lines)
@@ -174,7 +195,10 @@ async def run(args: argparse.Namespace) -> int:
         _err("Give --idea-file, --idea or --session.")
         return 1
     rnd = chair_round(source) if source and not args.no_chair else None
-    p = plan(cfg, seat_ids, pool, judges, framing=source is None, chair=rnd is not None)
+    reuse = load_reuse(args.reuse) if args.reuse else {}
+    p = plan(cfg, seat_ids, pool, judges, framing=source is None, chair=rnd is not None, reuse=reuse)
+    if p["reused"]:
+        _out(f"Reusing {p['reused']} earlier answers (not asked again, judged again).")
     _out(f"Audition plan: {len(seat_ids)} seat(s) x {len(pool)} models + {len(judges)} judge(s) per seat"
          f"{' + chairman synthesis' if p['chair'] else ''} = {p['calls']} calls.")
 
@@ -207,7 +231,8 @@ async def run(args: argparse.Namespace) -> int:
     data = m.data_dir
     usage = UsageTracker(data / "usage-mock") if args.mock else m.usage
     gw = Gateway(cfg, client, usage, CallLog(data / ("logs-mock" if args.mock else "logs")),
-                 on_event=lambda ev: _out(f"  ... {ev['type']}: {ev.get('message') or ev.get('model') or ''}")
+                 on_event=lambda ev: _out(f"  ... {ev['type']}: " + (f"all busy, waiting {ev.get('seconds', 0):.0f}s"
+                                          if ev["type"] == "waiting" else str(ev.get("model") or ev.get("reason") or "")))
                  if ev.get("type") in ("waiting", "skip") else None)
     base = framed_copy(source) if source else Session(id=str(uuid.uuid4()), config_id=args.config, idea_original=idea)
     ctx = Ctx(session=base, cfg=cfg, gw=gw, emit=lambda ev: None, save=lambda: None)
@@ -220,12 +245,13 @@ async def run(args: argparse.Namespace) -> int:
             await run_framing(ctx)
         for seat in seat_ids:
             _out(f"Seat {seat}:")
-            results[seat] = await run_task(ctx, seat, pool, judges, on_done=lambda e: _out(
+            results[seat] = await run_task(ctx, seat, pool, judges, reuse=reuse.get(seat), on_done=lambda e: _out(
                 f"  {_short(e.model):34} {'ok   ' + str(len(e.points)) + ' points' if e.ok else 'FAILED ' + (e.error or '')[:70]}"))
         if rnd is not None and source is not None:
             _out("Chairman (synthesis):")
             chair_ctx = Ctx(session=source, cfg=cfg, gw=gw, emit=lambda ev: None, save=lambda: None)
-            results["chairman"] = await run_task(chair_ctx, "chairman", pool, judges, rnd, on_done=lambda e: _out(
+            results["chairman"] = await run_task(chair_ctx, "chairman", pool, judges, rnd,
+                                                 reuse=reuse.get("chairman"), on_done=lambda e: _out(
                 f"  {_short(e.model):34} {'ok' if e.ok else 'FAILED ' + (e.error or '')[:70]}"))
     except BudgetExceeded as e:
         stopped = f"budget ({e})"
@@ -245,7 +271,9 @@ async def run(args: argparse.Namespace) -> int:
         if best.score > 0:
             picks["chairman"] = best.model
     roles = {s.id: s for s in cfg.seats} | {"chairman": cfg.chairman}
+    cost = {(t, e.model): e.cost for t, es in results.items() for e in es}
     seating = {t: {"now": roles[t].model, "model": mdl, "family": families[mdl], "score": score[(t, mdl)],
+                   "cost": cost[(t, mdl)],
                    "backups": backups_for(t, mdl, score, families)} for t, mdl in picks.items()}
 
     stamp = datetime.now(timezone.utc).strftime("%Y-%m-%d-%H%M")
@@ -293,6 +321,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--max-usd", type=float, help="money cap for this audition (default: the config's, else $1)")
     ap.add_argument("--write-config", metavar="NAME", help="write the suggested seating as config/NAME.yaml")
     ap.add_argument("--out", help="report folder (default: reports/)")
+    ap.add_argument("--reuse", metavar="JSON", help="reuse successful answers from an earlier audition "
+                    "(data/auditions/*.json): only missing models are asked; everything is judged again")
     return asyncio.run(run(ap.parse_args(argv)))
 
 

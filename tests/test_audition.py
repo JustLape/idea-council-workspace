@@ -92,3 +92,56 @@ def test_paid_audition_needs_allow_paid(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(audition, "Manager", lambda: Manager(tmp_path / "data"))
     code = audition.main(["--config", "paid", "--idea", IDEA, "--seats", "skeptic", "--dry-run"])
     assert code == 2 and "--allow-paid" in capsys.readouterr().err
+
+
+def test_few_families_are_shared_fairly():
+    fam = {"q": "qwen", "z": "zhipu"}
+    score = {(s, "q"): 1.0 for s in "abcd"} | {(s, "z"): 0.5 for s in "abcd"}
+    picks = assign_seats(list("abcd"), score, fam)
+    assert sorted(picks.values()) == ["q", "q", "z", "z"]  # 2 families, 4 seats: at most 2 each
+
+
+def test_judges_skip_their_own_family(make_ctx):
+    import asyncio
+
+    from backend.engine.audition import run_task
+    from backend.engine.critique import run_framing
+
+    c = make_ctx()
+    asyncio.run(run_framing(c))
+    models = {"z-ai/glm-5.3:free": "openrouter", "google/gemma-4-31b-it:free": "openrouter",
+              "google/gemma-4-26b-a4b-it:free": "openrouter"}
+    entries = asyncio.run(run_task(c, "skeptic", models, {"google/gemma-4-31b-it:free": "openrouter"}))
+    by = {e.model: e for e in entries}
+    assert by["google/gemma-4-31b-it:free"].judge is None  # the Google judge never ranked Google answers
+    judged = [r for r in c.gw.records if r.stage == "audition_judge"]
+    assert len(judged) == 0  # only 1 non-Google answer: nothing to rank, so no judge call
+
+
+def test_reuse_asks_only_missing_models(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(audition, "Manager", lambda: Manager(tmp_path / "data"))
+    args = ["--config", "lean", "--idea", IDEA, "--seats", "skeptic", "--mock", "--out", str(tmp_path / "r")]
+    assert audition.main(args) == 0
+    first = next((tmp_path / "data" / "auditions").glob("*.json"))
+    capsys.readouterr()
+    assert audition.main([*args, "--reuse", str(first)]) == 0
+    out = capsys.readouterr().out
+    assert "Reusing 6 earlier answers" in out and "= 3 calls" in out  # framing + 2 judges
+
+
+async def test_temperature_dropped_when_model_rejects_it(make_ctx):
+    from backend.engine.critique import run_framing
+
+    c = make_ctx()
+    chair = c.cfg.chairman.model
+    c.gw.caps = {"openrouter": {chair: ["response_format", "structured_outputs", "max_tokens"]}}
+    await run_framing(c)
+    assert c.gw.client.requests[0].temperature is None
+
+
+def test_no_endpoint_for_parameters_degrades_json_mode():
+    from backend.llm.client import classify_status
+
+    msg = "No endpoints found that can handle the requested parameters. To learn more about provider routing"
+    assert classify_status(404, msg) == "unsupported_param"
+    assert classify_status(404, "No endpoints found for model x") == "unavailable"

@@ -17,7 +17,9 @@ from ..council_config import ProviderConfig
 from .types import LLMError, LLMRequest, LLMResponse
 
 APP_TITLE = "Idea Council"
-_JSON_PARAM_HINTS = ("response_format", "json_schema", "structured", "json mode", "json_object")
+_JSON_PARAM_HINTS = ("response_format", "json_schema", "structured", "json mode", "json_object",
+                     # OpenRouter, when require_parameters finds no provider accepting every parameter sent
+                     "can handle the requested parameters")
 
 
 def _retry_after(headers: httpx.Headers) -> float | None:
@@ -112,9 +114,10 @@ class HTTPClient:
         payload: dict[str, Any] = {
             "model": req.model,
             "messages": req.messages,
-            "temperature": req.temperature,
             "max_tokens": req.max_tokens,
         }
+        if req.temperature is not None:
+            payload["temperature"] = req.temperature
         if req.json_mode == "schema" and req.json_schema:
             payload["response_format"] = {
                 "type": "json_schema",

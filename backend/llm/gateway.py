@@ -158,6 +158,10 @@ class Gateway:
             rec.cost_usd = float(cost)
             self.session_cost += float(cost)
 
+    def _known(self, provider: str, model: str) -> bool:
+        """True if the provider's model list gave this model's supported parameters."""
+        return bool(self.caps.get(provider, {}).get(model))
+
     def _supports(self, provider: str, model: str, param: str) -> bool:
         """True if the provider's model list says the model accepts this request parameter."""
         return param in (self.caps.get(provider, {}).get(model) or [])
@@ -256,13 +260,17 @@ class Gateway:
                     continue
                 mode = self.json_mode_for(role, model, provider) if out_cls else "prompt"
                 effort = role.reasoning_effort if self._supports(provider, model, "reasoning") else None
+                # Some models (e.g. OpenAI and Anthropic reasoning models) reject temperature; with
+                # require_parameters that makes OpenRouter find no endpoint at all (404).
+                temperature = None if self._known(provider, model) and not self._supports(
+                    provider, model, "temperature") else role.temperature
                 convo = list(messages)
                 attempt = 0
                 repaired_once = False
                 while True:
                     attempt += 1
                     req = LLMRequest(
-                        model=model, provider=provider, messages=convo, temperature=role.temperature,
+                        model=model, provider=provider, messages=convo, temperature=temperature,
                         max_tokens=role.max_tokens, reasoning_effort=effort, json_mode=mode,
                         json_schema=out_cls.model_json_schema() if out_cls and mode == "schema" else None,
                         schema_name=(out_cls.__name__ if out_cls else "output"),

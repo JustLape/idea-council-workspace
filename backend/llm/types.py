@@ -38,7 +38,7 @@ class LLMRequest(BaseModel):
     model: str
     provider: str
     messages: list[dict[str, Any]]
-    temperature: float = 0.5
+    temperature: float | None = 0.5  # None = not sent (the model does not accept it)
     max_tokens: int = 16000
     reasoning_effort: str | None = None  # OpenRouter `reasoning.effort`, only for models that support it
     json_mode: JsonMode = "prompt"
