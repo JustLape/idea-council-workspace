@@ -26,6 +26,16 @@ POINT_SHAPE = """{
       "sources": [{"url": "https://...", "quote": "short quote"}]
     }"""
 
+SEVERITY_SCALE = """Severity scale: judge a point by what changes if it is true.
+- fatal: the idea should be dropped or rebuilt from scratch.
+- high: it changes the verdict, the goal, the target user or the core plan (what is built, for whom, from which data).
+- medium: it changes one significant part of the plan: a feature, or the budget or timeline by a lot.
+- low: a detail the builder can settle while building (a library, a setting, a limit, a header, an edge case)."""
+
+LATE_ROUND = ("This is a late round and the proposal is already detailed. Raise ONLY points of severity "
+              "high or fatal on the scale above. Do not raise implementation details and do not propose "
+              "extra services, infrastructure or settings. ")
+
 FRAMING_EXAMPLE = """{
   "title": "3-6 word title",
   "neutral_idea": "A student proposes ... (third person, neutral, complete)",
@@ -175,7 +185,7 @@ def framing(idea: str) -> list[dict]:
     ]
 
 
-def critique(s: Session, round_no: int, role_prompt: str) -> list[dict]:
+def critique(s: Session, round_no: int, role_prompt: str, late: bool = False) -> list[dict]:
     later = (
         "This is a later round. Only add points that are MATERIALLY NEW compared with the "
         "points already raised: a new mechanism, a new risk, new evidence or a new alternative. "
@@ -183,17 +193,20 @@ def critique(s: Session, round_no: int, role_prompt: str) -> list[dict]:
         "If you have nothing materially new, return fewer points (minimum 1, and say so in its reasoning).\n"
         if round_no > 1 else ""
     )
+    if late:
+        later += (LATE_ROUND + "If you have no such point, return one point of severity low that says so.\n")
     return [
         sys_msg(role_prompt),
         user_msg(
             f"{context(s, round_no)}\n\nTASK\nCritique the current proposal from your role. "
             f"{later}Give 2-5 points. Each point's targets list the ledger IDs it attacks or supports.\n\n"
-            f"Return JSON shaped like:\n{CRITIQUE_EXAMPLE}"
+            f"{SEVERITY_SCALE}\n\nReturn JSON shaped like:\n{CRITIQUE_EXAMPLE}"
         ),
     ]
 
 
-def review(s: Session, round_no: int, role_prompt: str, labelled: list[tuple[str, Point]]) -> list[dict]:
+def review(s: Session, round_no: int, role_prompt: str, labelled: list[tuple[str, Point]],
+           late: bool = False) -> list[dict]:
     listing = "\n\n".join(
         f"[{label}] ({p.type}, severity {p.severity}, confidence {p.confidence:.2f})\n"
         f"Claim: {p.claim}\nReasoning: {p.reasoning}\nEvidence ({p.evidence_type}): {p.evidence or '(none)'}\n"
@@ -207,8 +220,9 @@ def review(s: Session, round_no: int, role_prompt: str, labelled: list[tuple[str
             "1. Rank ALL points from most to least valuable by specificity x severity x checkability.\n"
             "2. Mark duplicates (a point that says the same as another listed point).\n"
             "3. Mark points whose evidence is weak or missing.\n"
-            "4. Add at most 2 new points that everyone missed (or none).\n\n"
-            f"Use the labels exactly as given. Return JSON shaped like:\n{REVIEW_EXAMPLE}"
+            "4. Add at most 2 new points that everyone missed (or none).\n"
+            + (LATE_ROUND + "That applies to your new points too.\n" if late else "")
+            + f"\n{SEVERITY_SCALE}\n\nUse the labels exactly as given. Return JSON shaped like:\n{REVIEW_EXAMPLE}"
         ),
     ]
 
@@ -275,7 +289,7 @@ def judge(s: Session, round_no: int, items: list[tuple[str, Point, str]], web: b
     ]
 
 
-def synthesis(s: Session, round_no: int, points_txt: str, evidence_txt: str) -> list[dict]:
+def synthesis(s: Session, round_no: int, points_txt: str, evidence_txt: str, late: bool = False) -> list[dict]:
     return [
         sys_msg(
             "You are the Chairman of an idea review council. You are rigorous and fair: you weigh "
@@ -290,7 +304,13 @@ def synthesis(s: Session, round_no: int, points_txt: str, evidence_txt: str) -> 
             "4. List refuted objections and why they were refuted.\n"
             "5. Update the ledger: mark assumptions/claims validated, invalidated or open (use their IDs).\n"
             "6. Write the complete revised proposal: a concrete improved version that addresses the "
-            "confirmed risks (keep what works; do not just append caveats).\n"
+            "confirmed risks (keep what works; do not just append caveats). Keep it lean and within the "
+            "author's time and budget: change the plan for high and fatal points; do not add services, "
+            "infrastructure or settings to answer low or medium details. Collect those details at the end "
+            "under 'Build notes' (at most 8 short lines). "
+            + ("This is a late round: change the plan only where a high or fatal point requires it, and do "
+               "not make the proposal longer than the previous version otherwise. " if late else "")
+            + "\n"
             "7. Ask the author at most 5 questions that only they can answer.\n\n"
             f"Return JSON shaped like:\n{SYNTHESIS_EXAMPLE}"
         ),

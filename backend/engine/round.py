@@ -42,5 +42,5 @@ async def run_round(c: Ctx, rnd: RoundRecord) -> RoundRecord:
         count_round_calls(c, rnd)
         c.save()
         c.emit({"type": "round", "round": rnd.number, "status": rnd.status, "new_points": len(rnd.new_point_ids),
-                "new_medium_plus": rnd.new_medium_plus, "calls": rnd.calls})
+                "new_medium_plus": rnd.new_medium_plus, "min_severity": rnd.min_severity, "calls": rnd.calls})
     return rnd

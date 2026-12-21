@@ -1,7 +1,8 @@
 """Iteration until exhaustion: the round loop, stop conditions, auto/step modes, user input.
 
 Exhausted = the last `quiet_rounds` (default 2) consecutive completed rounds produced no
-new point of severity >= `min_severity` (default medium), AND no high/fatal point is
+new point of severity >= the round's bar (`min_severity`, default medium; from round
+`late_from_round` (4) on, `late_min_severity`, default high), AND no high/fatal point is
 still open or unresolved in a way that more desk evidence could settle (each point gets
 at most `max_evidence_attempts_per_point` evidence passes). Points that need real-world
 data do not block: they are reported with their cheapest test.
@@ -50,7 +51,7 @@ def check_exhausted(s: Session, quiet_rounds: int, min_severity: str, max_attemp
     loud = [r for r in last if r.new_medium_plus > 0]
     if loud:
         r = loud[-1]
-        return False, f"round {r.number} still produced {r.new_medium_plus} new point(s) of severity >= {min_severity}"
+        return False, f"round {r.number} still produced {r.new_medium_plus} new point(s) of severity >= {r.min_severity or min_severity}"
     blocking = blocking_points(s, max_attempts)
     if blocking:
         return False, ("high/fatal points still open that more evidence could settle: "
@@ -59,7 +60,8 @@ def check_exhausted(s: Session, quiet_rounds: int, min_severity: str, max_attemp
     real_world = [p for p in s.accepted_points() if p.needs_real_world_data]
     tail = (f"; {len(real_world)} open item(s) need real-world data ({', '.join(p.id for p in real_world[:8])}): "
             "see their cheapest tests" if real_world else "")
-    return True, f"{span} produced 0 new points of severity >= {min_severity}; no high/fatal point is left that desk evidence could settle{tail}."
+    bar = last[-1].min_severity or min_severity
+    return True, f"{span} produced 0 new points of severity >= {bar}; no high/fatal point is left that desk evidence could settle{tail}."
 
 
 def apply_user_input(s: Session, ui: UserInput) -> None:

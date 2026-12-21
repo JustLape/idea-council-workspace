@@ -32,8 +32,10 @@ macOS/Linux: `./start.sh`. Everything listens on 127.0.0.1 only.
 The next round critiques the revised proposal, with the full ledger and earlier points in view. They are trimmed when large; high and fatal points are always kept.
 
 **Stop rule.** The council stops as "exhausted" when both of these hold:
-- 2 rounds in a row produced no new point of severity ≥ medium;
+- 2 rounds in a row produced no new point at or above the round's severity bar;
 - no high or fatal point is left that desk research could still settle.
+
+The bar is **medium** in rounds 1–3 and **high** from round 4 on (`stop.late_min_severity`, `stop.late_from_round`; set `late_min_severity: null` to keep one bar). In those late rounds the critics are asked for plan-changing points only, and the chairman may not grow the proposal to answer small details: they go into a short "Build notes" list. Every prompt defines the scale: *fatal* = drop or rebuild the idea; *high* = changes the verdict, goal, target user or core plan; *medium* = changes one significant part; *low* = a detail to settle while building. Why: on 2026-12-21 a paid run never ran dry. Rounds 4–6 still found 15–23 "new" medium or high points each, mostly implementation details, and the proposal grew into an over-built plan.
 
 Points that need real-world data are listed with their cheapest test instead.
 
@@ -80,7 +82,7 @@ It also stops on:
   - Turning it on (`web_search.enabled: true` in a config) lets the researcher fetch sources. Only URLs that come back from the search are marked `verified`.
   - Ask yourself whether it is worth it. Expect ≤ 1 search per round.
 - **Paid council (`paid`, optional).** On 2026-12-21 the shared free endpoints refused most requests ("busy upstream", "degraded") or timed out, so a full free run could take hours or fail. `config/paid.yaml` uses cheap paid models instead: 7 seats from 7 families, a Qwen chairman and a MiniMax researcher (8 families seen by the user's idea, 9 in all).
-  - Expected cost (live prices, rough: ~10k prompt + 4k output tokens per call): ~$0.16 for round 1, ~$0.13 per later round, **~$0.43 for a full run to exhaustion**.
+  - Expected cost (live prices, rough: ~15.5k prompt + 5.5k output tokens per call, the averages of the first real paid run): ~$0.23 for round 1, ~$0.19 per later round, **~$0.61 for a full run to exhaustion**. A run that does not settle costs more, up to the cap.
   - **Hard cap: `max_cost_per_session_usd: 1.00`.** The run stops cleanly with reason *budget* when it is reached. Each call's cost comes from OpenRouter's own `usage.cost` when reported, otherwise tokens × live price.
   - It never starts by accident: the UI shows the estimate and asks **Spend up to $1.00 and start**; the CLI needs `--allow-paid`.
   - Spent money is shown in the session header, the CLI summary and the report.
@@ -118,7 +120,8 @@ uv run python -m backend.audition --config paid --session <session-id> --allow-p
 - Judges never rank answers from their own model family. If there are fewer families than seats, a family gets at most its fair share of seats.
 - `--reuse data/auditions/<file>.json` keeps the successful answers of an earlier audition (no new calls for them), asks only the missing models, and judges everything again.
 - One idea and one answer per model is a small sample: trust clear gaps, not small ones.
-- **First audition (2026-12-21, `paid` models, pull-up bar idea, $1.32 in all; judging was $0.87 of it).** Qwen4 Max scored best in most seats; the cheap MiniMax M3.1 Flash and Qwen4 35B were close behind; Gemini 3.1 Flash-Lite and GLM-5.3 Flash were weakest. With one family per seat the result is `config/audited.yaml`: skeptic GLM-5.3, target user Qwen4 Max, engineer GPT-6 Luna Pro, competitor scout Mistral 5 Flash, business DeepSeek V4.1 Flash, alternatives Claude Haiku 5.5, steelman MiniMax M3.1 Flash; chairman and researcher unchanged. About $0.56 per run to exhaustion, $1 cap.
+- **First audition (2026-12-21, `paid` models, pull-up bar idea, $1.32 in all; judging was $0.87 of it).** Qwen4 Max scored best in most seats; the cheap MiniMax M3.1 Flash and Qwen4 35B were close behind; Gemini 3.1 Flash-Lite and GLM-5.3 Flash were weakest. With one family per seat the result is `config/audited.yaml`: skeptic GLM-5.3, target user Qwen4 Max, engineer GPT-6 Luna Pro, competitor scout Mistral 5 Flash, business DeepSeek V4.1 Flash, alternatives Claude Haiku 5.5, steelman MiniMax M3.1 Flash; chairman and researcher unchanged.
+- **After its first real run (same day, $0.93, 6 rounds, not exhausted)** Qwen4 Max proved too slow for a real council: 81s median per audition answer (the others took 5–28s), and it timed out on all 4 chairman write-ups it got at the 180s limit. `audited` now seats Qwen4 35B as the target user (audition 0.88 vs 1.00, 23s), makes Nemotron 3 Ultra the chairman (it wrote all 6 write-ups of that run as backup, 58s median; the chairman role was not auditioned) and keeps Qwen4 Max only as the chairman's backup with a 300s limit. About $0.33 per run to exhaustion, $1 cap. The audition report now flags models slower than 60s.
 
 ### More families for free: FreeLLMAPI (optional)
 
@@ -166,7 +169,7 @@ The Claude Code skill `.claude/skills/idea-council/SKILL.md` does the rest of th
 - **Rate limits.** A concurrency cap (`max_parallel`) plus a token bucket per provider (`rpm_limit`, default 20).
 - **Fallback chains.** Each seat has a model, a `backup_model` and a `fallbacks` list, all from named families. When a model fails, the next one in the chain answers, and that is shown as a substitution.
 - **Retries.** Exponential backoff with jitter on 429/5xx, honouring `Retry-After`; one retry on the same model, then the next model.
-  - **Timeouts** (`call_timeout_s`, 180s) are billed, so a timed-out model is not retried: the next model answers. A model that times out twice is skipped for 10 minutes.
+  - **Timeouts** (`call_timeout_s`, 180s) are billed, so a timed-out model is not retried: the next model answers. A model that times out twice is skipped for 10 minutes. A role can set its own `timeout_s`; the chairman gets 300s, because it writes the whole revised proposal.
   - **"Busy upstream" / "degraded"** refusals on free models are not billed by OpenRouter and are not counted here. The model is skipped for 2 or 15 minutes. If every model in a chain refuses, the gateway waits 20s, then 60s (`upstream_patience_s`) and tries the chain again.
   - **Empty or truncated answers** (the model spent its output budget on reasoning) are retried once with reasoning effort `low`, otherwise the next model answers. `max_tokens` is 16000 and reasoning effort `medium` by default.
 - **Daily count sync.** Before a run the local daily counter is reset to OpenRouter's own count, so refusals OpenRouter did not bill never eat your allowance.
@@ -185,7 +188,7 @@ The Claude Code skill `.claude/skills/idea-council/SKILL.md` does the rest of th
 
 ## Tests
 
-`uv run pytest -q` runs 94 offline tests on a fake LLM and a fake clock. They cover:
+`uv run pytest -q` runs 129 offline tests on a fake LLM and a fake clock. They cover:
 - JSON repair;
 - labels for more than 26 items;
 - novelty dedup;

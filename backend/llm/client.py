@@ -142,12 +142,14 @@ class HTTPClient:
             raise LLMError("bad_request", f"unknown provider '{req.provider}'")
         if prov.kind == "openrouter" and not prov.api_key():
             raise LLMError("auth", f"no API key: set {prov.api_key_env} in .env")
+        limit = req.timeout_s or self.timeout_s
         try:
             resp = await self._client(req.provider).post(
-                "/chat/completions", headers=self._headers(prov), json=self.build_payload(req, prov)
+                "/chat/completions", headers=self._headers(prov), json=self.build_payload(req, prov),
+                timeout=httpx.Timeout(limit, connect=15),
             )
         except httpx.TimeoutException as e:
-            raise LLMError("timeout", f"no answer within {self.timeout_s:.0f}s ({type(e).__name__})") from None
+            raise LLMError("timeout", f"no answer within {limit:.0f}s ({type(e).__name__})") from None
         except httpx.HTTPError as e:
             raise LLMError("network", f"{type(e).__name__}: {e}"[:300]) from None
 

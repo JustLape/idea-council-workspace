@@ -11,9 +11,10 @@ from typing import Any
 
 from .council_config import CouncilConfig, ModelRole
 
-# Rough size of one council call. Reasoning tokens are billed as output, so output is generous.
-TYPICAL_PROMPT_TOKENS = 10_000
-TYPICAL_COMPLETION_TOKENS = 4_000
+# Average size of one council call, measured on the first paid 6-round run (2026-12-21, 126
+# answered calls: 15.5k prompt, 5.3k completion). Prompts grow each round as points pile up.
+TYPICAL_PROMPT_TOKENS = 15_500
+TYPICAL_COMPLETION_TOKENS = 5_500
 
 Prices = dict[str, dict[str, tuple[float, float]]]  # provider -> model -> ($/prompt token, $/completion token)
 

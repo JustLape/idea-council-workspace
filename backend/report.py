@@ -94,11 +94,11 @@ def render_report(s: Session) -> str:
         out += [f"Original framing (v1): {first.text}", ""]
 
     out += ["## What was examined", ""]
-    rows = ["| Round | Proposal | Candidate points | New points | New medium+ | Duplicates removed | Challenges | Calls | Status |",
+    rows = ["| Round | Proposal | Candidate points | New points | New at or above the bar | Duplicates removed | Challenges | Calls | Status |",
             "|---|---|---|---|---|---|---|---|---|"]
     for r in s.rounds:
         rows.append(f"| {r.number} | v{r.proposal_version} | {len(r.candidate_ids)} | {len(r.new_point_ids)} | "
-                    f"{r.new_medium_plus} | {len(r.candidate_ids) - len(r.new_point_ids)} | {len(r.challenges)} | "
+                    f"{r.new_medium_plus} (>= {r.min_severity or 'medium'}) | {len(r.candidate_ids) - len(r.new_point_ids)} | {len(r.challenges)} | "
                     f"{r.calls} | {r.status} |")
     out += rows + [""]
     types = Counter(p.type for p in accepted)

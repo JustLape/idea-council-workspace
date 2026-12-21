@@ -164,7 +164,8 @@ async def run_novelty(c: Ctx, rnd: RoundRecord) -> None:
 
 def apply_decisions(c: Ctx, rnd: RoundRecord, decisions: dict[str, NoveltyDecision]) -> None:
     s = c.session
-    min_rank = SEVERITY_RANK[c.cfg.stop.min_severity]
+    rnd.min_severity = c.cfg.stop.severity_for(rnd.number)
+    min_rank = SEVERITY_RANK[rnd.min_severity]
     rnd.novelty = list(decisions.values())
     rnd.new_point_ids = []
     for pid in rnd.candidate_ids:

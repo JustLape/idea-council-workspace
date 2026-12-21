@@ -64,7 +64,7 @@ def format_event(ev: dict) -> str | None:
         return f"  {ev.get('message')}"
     if t == "round" and ev.get("status") != "start":
         return (f"[round {ev['round']}] {ev['status']}: {ev.get('new_points')} new points "
-                f"({ev.get('new_medium_plus')} medium+), {ev.get('calls')} calls")
+                f"({ev.get('new_medium_plus')} {ev.get('min_severity') or 'medium'}+), {ev.get('calls')} calls")
     return None
 
 

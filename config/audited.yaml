@@ -1,8 +1,12 @@
 # Written by the model audition; see the audition report for the scores.
 extends: paid.yaml
 # Audition 2026-12-21 on the pull-up bar idea: reports/audition-2026-12-21-1653-paid.md (local).
-# Seats: best audition score with one family per seat. Chairman and researcher: as in paid.yaml
-# (the chairman audition was cut off by its money cap).
+# Seats: best audition score with one family per seat. Researcher: as in paid.yaml.
+# Changed after the first real run (session 5aadcf25, 2026-12-21): qwen4-max answered in 81 s
+# (median; others 5-28 s) and timed out on all 4 chairman syntheses it was given, so it now sits
+# only where speed matters least: as the chairman's backup with a 300 s limit. Target user moved
+# to qwen4-35b-a3b (audition 0.88 vs 1.00, 23 s). The chairman is nemotron-3-ultra, which wrote all
+# 6 syntheses of that run as backup (median 58 s); the chairman role itself was not auditioned.
 name: Audited council (7 seat families, paid, ~$0.56 per run, capped)
 seat_overrides:
   skeptic:
@@ -12,20 +16,20 @@ seat_overrides:
     fallbacks:
     - minimax/minimax-m3.1-flash
   target_user:
-    model: qwen/qwen4-max
+    model: qwen/qwen4-35b-a3b
     backup_model: z-ai/glm-5.3-flash
     backup_provider: openrouter
     fallbacks:
     - deepseek/deepseek-v4.1-flash-1017
   engineer:
     model: openai/gpt-6-luna-pro
-    backup_model: qwen/qwen4-max
+    backup_model: qwen/qwen4-35b-a3b
     backup_provider: openrouter
     fallbacks:
     - deepseek/deepseek-v4.1-flash-1017
   competitor_scout:
     model: mistralai/mistral-5-flash
-    backup_model: qwen/qwen4-max
+    backup_model: qwen/qwen4-35b-a3b
     backup_provider: openrouter
     fallbacks:
     - z-ai/glm-5.3-flash
@@ -34,10 +38,10 @@ seat_overrides:
     backup_model: minimax/minimax-m3.1-flash
     backup_provider: openrouter
     fallbacks:
-    - qwen/qwen4-max
+    - qwen/qwen4-35b-a3b
   alternatives:
     model: anthropic/claude-haiku-5.5
-    backup_model: qwen/qwen4-max
+    backup_model: qwen/qwen4-35b-a3b
     backup_provider: openrouter
     fallbacks:
     - deepseek/deepseek-v4.1-flash-1017
@@ -47,3 +51,8 @@ seat_overrides:
     backup_provider: openrouter
     fallbacks:
     - deepseek/deepseek-v4.1-flash-1017
+chairman:
+  model: nvidia/nemotron-3-ultra-550b-a55b
+  backup_model: qwen/qwen4-max
+  fallbacks: [anthropic/claude-haiku-5.5]
+  timeout_s: 300

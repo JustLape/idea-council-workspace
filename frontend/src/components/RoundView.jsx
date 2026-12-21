@@ -92,7 +92,7 @@ function NoveltyTab({ rnd, session }) {
     <div>
       <p className="small">
         {rnd.new_point_ids.length} of {rnd.candidate_ids.length} candidate points were materially new;{' '}
-        <b>{rnd.new_medium_plus}</b> new point(s) of severity ≥ medium.
+        <b>{rnd.new_medium_plus}</b> new point(s) of severity ≥ {rnd.min_severity || 'medium'}.
       </p>
       <table className="grid">
         <thead><tr><th>Point</th><th>Verdict</th><th>Method</th><th>Claim</th><th>Why</th></tr></thead>
@@ -192,7 +192,7 @@ export default function RoundView({ rnd, session, names }) {
     <div className="round">
       <div className="round-summary small">
         Round {rnd.number} · critiqued proposal v{rnd.proposal_version} · {rnd.status} · {rnd.calls} calls ·{' '}
-        {rnd.new_point_ids.length} new points ({rnd.new_medium_plus} medium+)
+        {rnd.new_point_ids.length} new points ({rnd.new_medium_plus} {rnd.min_severity || 'medium'}+)
       </div>
       {rnd.notes.length > 0 && (
         <ul className="notes small">{rnd.notes.map((n, i) => <li key={i}>{n}</li>)}</ul>

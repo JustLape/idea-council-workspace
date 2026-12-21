@@ -39,7 +39,7 @@ export function liveReducer(live, ev) {
   } else if (ev.type === 'progress') {
     next.messages = [...live.messages, { level: 'muted small', text: ev.message }];
   } else if (ev.type === 'round' && ev.status !== 'start') {
-    next.messages = [...live.messages, { level: 'ok', text: `Round ${ev.round} ${ev.status}: ${ev.new_points} new points (${ev.new_medium_plus} medium+), ${ev.calls} calls` }];
+    next.messages = [...live.messages, { level: 'ok', text: `Round ${ev.round} ${ev.status}: ${ev.new_points} new points (${ev.new_medium_plus} ${ev.min_severity || 'medium'}+), ${ev.calls} calls` }];
   }
   return next;
 }

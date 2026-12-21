@@ -85,6 +85,8 @@ class ModelRole(BaseModel):
     reasoning_effort: Literal["low", "medium", "high"] | None = "medium"
     family: str | None = None  # override automatic family detection
     json_mode: Literal["auto", "schema", "object", "prompt"] = "auto"
+    # Overrides budgets.call_timeout_s for this role: the chairman writes the whole proposal.
+    timeout_s: float | None = Field(None, gt=0)
 
     def resolved_family(self) -> str:
         return self.family or model_family(self.model)
@@ -138,6 +140,23 @@ class Budgets(BaseModel):
 class StopRule(BaseModel):
     quiet_rounds: int = Field(2, ge=1, le=10)
     min_severity: Literal["low", "medium", "high", "fatal"] = "medium"
+    # From round `late_from_round` on, only points of `late_min_severity` or worse count as
+    # "new", and critics are told to raise only points that would change the plan. Otherwise
+    # a detailed proposal never runs dry: there is always one more implementation detail.
+    late_min_severity: Literal["low", "medium", "high", "fatal"] | None = "high"
+    late_from_round: int = Field(4, ge=2, le=50)
+
+    def is_late(self, round_no: int) -> bool:
+        return self.late_min_severity is not None and round_no >= self.late_from_round
+
+    def severity_for(self, round_no: int) -> str:
+        """The severity bar a round's new points must reach to keep the council going."""
+        if self.is_late(round_no):
+            return max(self.min_severity, self.late_min_severity, key=_SEV_ORDER.index)
+        return self.min_severity
+
+
+_SEV_ORDER = ["low", "medium", "high", "fatal"]
 
 
 class WebSearch(BaseModel):

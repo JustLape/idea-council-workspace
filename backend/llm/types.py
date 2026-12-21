@@ -45,6 +45,7 @@ class LLMRequest(BaseModel):
     json_schema: dict[str, Any] | None = None
     schema_name: str = "output"
     web_search: dict[str, Any] | None = None
+    timeout_s: float | None = None  # None = budgets.call_timeout_s
     meta: dict[str, Any] = Field(default_factory=dict)  # stage, seat, round: for logs and the mock
 
 

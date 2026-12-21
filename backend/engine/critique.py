@@ -61,7 +61,7 @@ async def run_critique(c: Ctx, rnd: RoundRecord) -> None:
     async def one(seat):
         c.seat_event(rnd.number, "critique", seat.id, "thinking")
         res = await c.gw.call(
-            seat, prompts.critique(s, rnd.number, seat.role_prompt), CritiqueOut,
+            seat, prompts.critique(s, rnd.number, seat.role_prompt, late=c.cfg.stop.is_late(rnd.number)), CritiqueOut,
             c.call_ctx(rnd.number, "critique", seat.id), example=prompts.CRITIQUE_EXAMPLE,
         )
         c.seat_event(rnd.number, "critique", seat.id, "done" if res.ok else "failed", res)
@@ -106,12 +106,14 @@ async def run_review(c: Ctx, rnd: RoundRecord) -> None:
     rnd.labels = assign_labels(ids, seed=f"{s.id}:{rnd.number}:labels")
     labelled = list(rnd.labels.items())
 
+    late = c.cfg.stop.is_late(rnd.number)
+
     async def one(seat):
         order = list(labelled)
         random.Random(f"{s.id}:{rnd.number}:{seat.id}").shuffle(order)  # vary position per reviewer
         c.seat_event(rnd.number, "review", seat.id, "thinking")
         res = await c.gw.call(
-            seat, prompts.review(s, rnd.number, seat.role_prompt, [(lb, s.points[pid]) for lb, pid in order]),
+            seat, prompts.review(s, rnd.number, seat.role_prompt, [(lb, s.points[pid]) for lb, pid in order], late),
             ReviewOut, c.call_ctx(rnd.number, "review", seat.id), example=prompts.REVIEW_EXAMPLE,
         )
         c.seat_event(rnd.number, "review", seat.id, "done" if res.ok else "failed", res)

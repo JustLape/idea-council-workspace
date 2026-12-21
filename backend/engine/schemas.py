@@ -419,7 +419,8 @@ class RoundRecord(BaseModel):
     synthesis_call: dict[str, Any] | None = None
     candidate_ids: list[str] = Field(default_factory=list)
     new_point_ids: list[str] = Field(default_factory=list)
-    new_medium_plus: int = 0
+    new_medium_plus: int = 0  # new points at or above this round's severity bar (min_severity)
+    min_severity: str | None = None  # the bar this round used (it rises in late rounds)
     calls: int = 0
     notes: list[str] = Field(default_factory=list)
 

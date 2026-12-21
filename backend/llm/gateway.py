@@ -203,12 +203,11 @@ class Gateway:
             self.session_calls += 1
             self.usage.add(req.provider)
             start = time.perf_counter()
+            limit = req.timeout_s or self.cfg.budgets.call_timeout_s
             try:
-                resp = await asyncio.wait_for(
-                    self.client.complete(req), timeout=self.cfg.budgets.call_timeout_s + 5
-                )
+                resp = await asyncio.wait_for(self.client.complete(req), timeout=limit + 5)
             except asyncio.TimeoutError:
-                raise LLMError("timeout", f"no answer within {self.cfg.budgets.call_timeout_s:.0f}s") from None
+                raise LLMError("timeout", f"no answer within {limit:.0f}s") from None
             except LLMError as e:
                 if e.kind in NOT_BILLED:
                     rec.billed = False
@@ -274,7 +273,7 @@ class Gateway:
                         max_tokens=role.max_tokens, reasoning_effort=effort, json_mode=mode,
                         json_schema=out_cls.model_json_schema() if out_cls and mode == "schema" else None,
                         schema_name=(out_cls.__name__ if out_cls else "output"),
-                        web_search=web_search, meta=dict(ctx),
+                        web_search=web_search, timeout_s=role.timeout_s, meta=dict(ctx),
                     )
                     rec = CallRecord(
                         session_id=ctx.get("session_id"), round=ctx.get("round"), stage=ctx.get("stage", ""),

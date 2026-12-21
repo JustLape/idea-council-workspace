@@ -47,7 +47,7 @@ These stock files are unused and kept for reference: `backend/config.py`, `openr
 - Never read, print or log `.env` or API keys. Configs name the env var. `key_present` is the only key info exposed.
 - No silent failures. Every attempt is a `CallRecord`, written to `data/logs/` and to the session's `.calls.jsonl`. Seat failures and substitutions are counted on the session and shown in the UI and the report.
 - Source URLs a model writes itself are always `verified=False`. Only URLs that come back in web-search annotations can be verified.
-- Stop rule: `quiet_rounds` consecutive rounds with no new point of at least `min_severity`, and no high or fatal point still open that desk evidence could settle.
+- Stop rule: `quiet_rounds` consecutive rounds with no new point at or above the round's bar (`StopRule.severity_for`: `min_severity`, then `late_min_severity` from `late_from_round` on), and no high or fatal point still open that desk evidence could settle. Late rounds also narrow the critique, review and synthesis prompts (`prompts.LATE_ROUND`).
 - Peer-review labels come from `engine/labels.py`. They work for any number of points.
 - Paid features (web search, paid models) stay off by default. Ask the user before enabling them.
 - Keep files under 500 lines.

@@ -57,8 +57,9 @@ async def run_synthesis(c: Ctx, rnd: RoundRecord) -> bool:
     c.stage_event(rnd.number, "synthesis", "start")
     points_txt, evidence_txt = build_inputs(c, rnd)
     c.seat_event(rnd.number, "synthesis", "chairman", "thinking")
+    late = c.cfg.stop.is_late(rnd.number)
     res = await c.gw.call(
-        c.cfg.chairman, prompts.synthesis(s, rnd.number, points_txt, evidence_txt), SynthesisOut,
+        c.cfg.chairman, prompts.synthesis(s, rnd.number, points_txt, evidence_txt, late), SynthesisOut,
         c.call_ctx(rnd.number, "synthesis", "chairman"), example=prompts.SYNTHESIS_EXAMPLE,
     )
     c.seat_event(rnd.number, "synthesis", "chairman", "done" if res.ok else "failed", res)

@@ -126,6 +126,7 @@ chairman:
   backup_model: z-ai/glm-5.3:free
   fallbacks: [prime-intellect/intellect-4:free, nvidia/nemotron-3.5-super-vl:free, google/gemma-4-31b-it:free]
   temperature: 0.3
+  timeout_s: 300      # longer than call_timeout_s: the synthesis is the whole revised proposal
 
 # The researcher judges challenged points (evidence pass) and checks novelty.
 researcher:
@@ -147,8 +148,10 @@ budgets:
   max_evidence_attempts_per_point: 2
 
 stop:
-  quiet_rounds: 2                 # consecutive rounds with no new point >= min_severity
-  min_severity: medium
+  quiet_rounds: 2                 # consecutive rounds with no new point >= the round's bar
+  min_severity: medium            # the bar in rounds 1-3
+  late_min_severity: high         # the bar from late_from_round on; critics then raise only plan-changing points
+  late_from_round: 4              # set late_min_severity: null to keep one bar for every round
 
 # Paid even with free models (OpenRouter web plugin). Ask before enabling.
 web_search:

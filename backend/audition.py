@@ -24,7 +24,7 @@ from typing import Any
 
 import yaml
 
-from .costs import TYPICAL_COMPLETION_TOKENS, TYPICAL_PROMPT_TOKENS, call_cost, is_free_model, price_of
+from .costs import call_cost, is_free_model, price_of
 from .council_config import CONFIG_DIR, CouncilConfig, list_configs, load_config, model_family
 from .engine.audition import Entry, assign_seats, backups_for, chair_round, framed_copy, run_task
 from .engine.context import Ctx, EngineError
@@ -37,6 +37,9 @@ from .llm.mock import MockLLM
 from .manager import Manager
 
 ROOT = Path(__file__).resolve().parent.parent
+# Audition estimate per call (the audition's own size, not a council call's).
+ANSWER_PROMPT_TOKENS = 10_000
+ANSWER_COMPLETION_TOKENS = 4_000
 JUDGE_TOKENS_PER_ANSWER = 1_200  # per answer a judge reads (2026-12-21: ~12k prompt tokens for ~11 answers)
 
 
@@ -94,10 +97,10 @@ async def estimate_cost(m: Manager, cfg: CouncilConfig, p: dict[str, Any], pool:
     # A judge reads every answer at once: its prompt grows with the number of candidates.
     judge_prompt = 3_000 + JUDGE_TOKENS_PER_ANSWER * len(p["models"])
     for models in p["to_call"].values():
-        for model, prompt_tokens in [*((m_, TYPICAL_PROMPT_TOKENS) for m_ in models),
+        for model, prompt_tokens in [*((m_, ANSWER_PROMPT_TOKENS) for m_ in models),
                                      *((j, judge_prompt) for j in p["judges"])]:
             c = call_cost(price_of(prices, pool.get(model, "openrouter"), model),
-                          prompt_tokens, TYPICAL_COMPLETION_TOKENS)
+                          prompt_tokens, ANSWER_COMPLETION_TOKENS)
             if c is None:
                 return None
             total += c
@@ -106,6 +109,25 @@ async def estimate_cost(m: Manager, cfg: CouncilConfig, p: dict[str, Any], pool:
 
 def _short(model: str) -> str:
     return model.split("/")[-1]
+
+
+SLOW_ANSWER_S = 60  # median answer time above which a model risks the call timeout in a real run
+
+
+def slow_models(results: dict[str, list[Entry]]) -> dict[str, float]:
+    """Model -> median seconds per answer, for models slower than SLOW_ANSWER_S."""
+    times: dict[str, list[float]] = {}
+    for entries in results.values():
+        for e in entries:
+            if e.ok and e.latency_ms:
+                times.setdefault(e.model, []).append(e.latency_ms / 1000)
+    out = {}
+    for model, ts in times.items():
+        ts.sort()
+        med = ts[len(ts) // 2] if len(ts) % 2 else (ts[len(ts) // 2 - 1] + ts[len(ts) // 2]) / 2
+        if med > SLOW_ANSWER_S:
+            out[model] = med
+    return out
 
 
 def report(cfg: CouncilConfig, base: Session, results: dict[str, list[Entry]], seating: dict[str, dict],
@@ -128,6 +150,13 @@ def report(cfg: CouncilConfig, base: Session, results: dict[str, list[Entry]], s
         lines.append(f"| {task} | {_short(rec['now'])} | **{_short(rec['model'])}** ({rec['family']}) | "
                      f"{rec['score']:.2f} | {rec['cost']:.4f} | {', '.join(_short(b) for b in rec['backups']) or '-'} |")
     lines += ["", "The researcher is not auditioned (its job needs challenged points); it stays as configured.", ""]
+    slow = slow_models(results)
+    if slow:
+        lines += ["**Slow models** (median answer time): " + ", ".join(
+            f"{_short(mdl)} {sec:.0f}s" for mdl, sec in sorted(slow.items(), key=lambda x: -x[1]))
+            + f". Real runs ask for longer answers than the audition (the chairman writes the whole proposal),"
+            f" so a model over {SLOW_ANSWER_S}s here may hit the call timeout ({cfg.budgets.call_timeout_s:.0f}s)."
+            " Seat a faster model there, or give the role a longer `timeout_s`.", ""]
     for task, entries in results.items():
         lines += [f"## {task}", "", "| Rank | Model | Family | Score | Rules | Judges | Points | Unique | Time | $/answer | Note |",
                   "|---|---|---|---|---|---|---|---|---|---|---|"]
