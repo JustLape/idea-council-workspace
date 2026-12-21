@@ -93,21 +93,23 @@ class Manager:
                 left = min(left, provider_remaining[name])
         left = max(left, 0)
         warnings = []
-        if est["to_exhaustion_expected"] > left:
+        capped = est["max_rounds"] < est["min_rounds_to_exhaust"]
+        if capped:
+            warnings.append(f"{est['max_rounds']} round(s) cannot reach 'exhausted' (needs "
+                            f"{est['min_rounds_to_exhaust']}+); the run will end on the round limit. Resume adds rounds.")
+        # The run needs whichever comes first: exhaustion or the round limit.
+        needed = min(est["to_exhaustion_expected"], est["max_rounds_expected"])
+        if needed > left:
             warnings.append(
-                f"Reaching 'exhausted' needs about {est['to_exhaustion_expected']} calls "
-                f"({est['min_rounds_to_exhaust']}+ rounds), but only {left} calls are left today (UTC). "
-                "The run will stop early with reason 'budget'."
+                f"This run needs about {needed} calls, but only {left} are left today (UTC). "
+                "It will stop early with reason 'budget'; Resume continues it later."
             )
-        elif est["max_rounds_expected"] > left:
-            warnings.append(f"Running all {est['max_rounds']} rounds needs ~{est['max_rounds_expected']} calls; "
-                            f"{left} are left today. The run may stop on budget before max_rounds.")
         if est["first_round"]["expected"] > left:
             warnings.append("Not even one round fits in today's remaining budget.")
         missing_keys = [f"{n}: set {p.api_key_env} in .env" for n, p in cfg.providers.items()
                         if p.enabled and p.kind == "openrouter" and not p.api_key()]
         return {"estimate": est, "calls_left_today": left, "warnings": warnings, "missing_keys": missing_keys,
-                "exceeds_daily": est["to_exhaustion_expected"] > left}
+                "exceeds_daily": needed > left}
 
     async def openrouter_status(self) -> dict | None:
         """OpenRouter's own view of this key's quota (cached 60 s). None without a key."""
@@ -134,6 +136,8 @@ class Manager:
             free = ((await self.openrouter_status()) or {}).get("free_model_daily_requests") or {}
             if isinstance(free.get("remaining"), int):
                 remaining["openrouter"] = free["remaining"]
+            if isinstance(free.get("used"), int):
+                self.usage.reconcile("openrouter", free["used"])  # OpenRouter's count is the authority
         out = self.preflight(config_id, max_rounds, remaining)
         out["source"] = "openrouter" if remaining else "local count"
         return out
@@ -218,6 +222,7 @@ class Manager:
     async def _run(self, s: Session, gw: Gateway, runner: Runner, client: Any) -> None:
         try:
             if not s.mock:
+                await self.preflight_live(s.config_id, s.max_rounds)  # syncs today's count with OpenRouter
                 errors = await gw.load_capabilities()
                 for prov, err in errors.items():
                     msg = f"Could not list models for provider '{prov}': {err}"

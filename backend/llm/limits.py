@@ -115,6 +115,13 @@ class UsageTracker:
                 f"daily limit for provider '{provider}' reached ({used}/{provider_limit} calls today, UTC)",
             )
 
+    def reconcile(self, provider: str, used: int) -> int:
+        """Set today's count for a provider to the provider's own figure. Returns the change."""
+        delta = used - self._load()["providers"].get(provider, 0)
+        if delta:
+            self.add(provider, delta)
+        return delta
+
     def refund(self, provider: str) -> None:
         """Undo one reserved call that never reached a model."""
         self.add(provider, -1)

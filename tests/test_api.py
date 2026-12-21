@@ -143,3 +143,17 @@ async def test_preflight_uses_provider_reported_remaining(tmp_path, monkeypatch)
     monkeypatch.setattr(m, "openrouter_status", fake_status)
     pf = await m.preflight_live("council")
     assert pf["calls_left_today"] == 20 and pf["exceeds_daily"] and pf["source"] == "openrouter"
+
+
+async def test_local_count_is_synced_to_openrouter(tmp_path, monkeypatch):
+    m = Manager(tmp_path)
+    for _ in range(44):
+        m.usage.add("openrouter")
+
+    async def fake_status():
+        return {"free_model_daily_requests": {"used": 18, "limit": 50, "remaining": 32}}
+
+    monkeypatch.setattr(m, "openrouter_status", fake_status)
+    pf = await m.preflight_live("lean")
+    assert m.usage.today()["providers"]["openrouter"] == 18
+    assert pf["calls_left_today"] == 32
