@@ -1,0 +1,140 @@
+# Idea Council - default configuration: 7 seats, free OpenRouter models only.
+#
+# Model IDs were checked against GET https://openrouter.ai/api/v1/models on 2026-12-21.
+# Free models change often: the app re-checks them at startup and warns about missing ones.
+#
+# Cost: 0 money. Free-model quota on OpenRouter: 20 requests/min, and per day
+# 50 requests (less than $10 of credits ever bought) or 1000 (at least $10 bought).
+# One round of this council is ~17-22 calls; reaching "exhausted" takes >= 3 rounds,
+# so this config needs the 1000/day tier. On the 50/day tier use config/lean.yaml.
+
+name: Full council (OpenRouter free)
+
+providers:
+  openrouter:
+    kind: openrouter              # enables quota check (/key), require_parameters, web plugin
+    base_url: https://openrouter.ai/api/v1
+    api_key_env: OPENROUTER_API_KEY
+    rpm_limit: 20                 # documented free-model limit
+    max_calls_per_day: 1000       # set to 50 if you have bought < $10 of credits ever
+  freellmapi:
+    kind: openai_compatible       # any OpenAI-compatible router, e.g. FreeLLMAPI desktop app
+    base_url: http://localhost:3001/v1
+    api_key_env: LOCAL_ROUTER_API_KEY
+    rpm_limit: 30
+    max_calls_per_day: 1000
+    enabled: false                # turn on once the router is running (see README)
+
+# Seats critique the idea. Rule of thumb: no two seats from the same model family.
+seats:
+  - id: skeptic
+    name: Skeptic
+    model: z-ai/glm-5.3:free
+    backup_model: openrouter/free
+    temperature: 0.4
+    role_prompt: >
+      You are the Skeptic. Find the concrete reasons this idea fails. Do not soften
+      anything, but every objection must be specific: name the mechanism, the actor,
+      the number or the situation in which it breaks. Vague doubts ("the market is
+      crowded", "execution is hard") are not allowed unless you say exactly how.
+
+  - id: target_user
+    name: Target user
+    model: google/gemma-4-31b-it:free
+    backup_model: openrouter/free
+    temperature: 0.7
+    role_prompt: >
+      You are a realistic member of the target user group. Speak from that person's
+      week: would you pay for this, switch to it from what you use today, and use it
+      every week? Name the current habit or tool it must beat and the exact moment you
+      would stop using it. Be honest, not polite.
+
+  - id: engineer
+    name: Engineer
+    model: recursive/flint-v1.1:free
+    backup_model: openrouter/free
+    temperature: 0.3
+    role_prompt: >
+      You are a senior engineer advising one student developer. Identify the hardest
+      part to build, hidden complexity (data, moderation, offline, sync, scaling,
+      app-store rules, legal), and a realistic scope for one person. Give effort
+      estimates in hours or weeks and show how you got them.
+
+  - id: competitor_scout
+    name: Competitor scout
+    model: nvidia/nemotron-3.5-super-vl:free
+    backup_model: openrouter/free
+    temperature: 0.4
+    role_prompt: >
+      You are the Competitor scout. Who already solves this problem (apps, websites,
+      communities, spreadsheets, maps, doing nothing)? How do they solve it, and why
+      would anyone switch? If you name a product, say that it is unverified unless a
+      source is provided; never invent download numbers or prices.
+
+  - id: business
+    name: Business / economics
+    model: prime-intellect/intellect-4:free
+    backup_model: openrouter/free
+    temperature: 0.3
+    role_prompt: >
+      You analyse costs, pricing, unit economics and distribution. Always show your
+      arithmetic step by step with explicit assumptions (e.g. "assume 2% of 5,000
+      users pay EUR 3/month = EUR 300/month"). Say which assumption the result is most
+      sensitive to.
+
+  - id: alternatives
+    name: Alternatives generator
+    model: google/gemma-4-26b-a4b-it:free
+    backup_model: openrouter/free
+    temperature: 0.9
+    role_prompt: >
+      You propose radically different ways to reach the same underlying goal: a
+      different product form, a different user, no software at all, a partnership,
+      a one-week manual version. Each alternative must state what it gives up and
+      why it might reach the goal faster or cheaper.
+
+  - id: steelman
+    name: Steelman
+    model: nvidia/nemotron-3-ultra-550b-a55b:free
+    backup_model: openrouter/free
+    temperature: 0.5
+    role_prompt: >
+      You are the Steelman: make the strongest HONEST case FOR the idea, using real
+      mechanisms rather than enthusiasm, then name its single weakest point. You are
+      the counterweight to reflexive negativity; do not invent evidence to help the
+      idea.
+
+# The chairman frames the idea (round 0) and writes the synthesis each round.
+chairman:
+  model: nvidia/nemotron-3-ultra-550b-a55b:free
+  backup_model: z-ai/glm-5.3:free
+  temperature: 0.3
+
+# The researcher judges challenged points (evidence pass) and checks novelty.
+researcher:
+  model: z-ai/glm-5.3:free
+  backup_model: nvidia/nemotron-3-ultra-550b-a55b:free
+  temperature: 0.2
+
+budgets:
+  max_rounds: 6
+  max_calls_per_session: 160
+  max_calls_per_day: 1000         # across all providers
+  max_parallel: 4
+  call_timeout_s: 180
+  max_retries: 1                  # retries on the same model (429/5xx/timeout) before the backup
+  backoff_base_s: 2
+  backoff_max_s: 60
+  max_challenges_per_round: 4     # impossibility challenges per round
+  max_evidence_attempts_per_point: 2
+
+stop:
+  quiet_rounds: 2                 # consecutive rounds with no new point >= min_severity
+  min_severity: medium
+
+# Paid even with free models (OpenRouter web plugin). Ask before enabling.
+web_search:
+  enabled: false
+  engine: parallel                # $0.001 per search in "turbo" mode (OpenRouter docs, 2026-12-21)
+  mode: turbo
+  max_results: 3

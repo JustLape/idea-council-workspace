@@ -1,0 +1,32 @@
+# Mixed council: OpenRouter free models + a local FreeLLMAPI router for more model families.
+#
+# Setup: install the FreeLLMAPI desktop app (https://github.com/tashfeenahmed/freellmapi),
+# add free provider keys on its Keys page (Groq, Google AI Studio, Mistral, Cerebras...),
+# then put its unified key (starts with "freellmapi-") on the LOCAL_ROUTER_API_KEY line of .env.
+#
+# UNVERIFIED: the FreeLLMAPI model IDs below come from its docs, not from a running router.
+# Run `uv run python -m backend.cli --check-models --config mixed` to see which ones exist;
+# missing ones fall back to their OpenRouter backup and are shown as substitutions.
+extends: council.yaml
+name: Mixed council (OpenRouter free + FreeLLMAPI)
+
+providers:
+  freellmapi:
+    enabled: true
+
+seat_overrides:
+  target_user:            # Google Gemini via FreeLLMAPI -> frees the 2nd Google seat below
+    provider: freellmapi
+    model: gemini-2.5-flash
+    backup_model: google/gemma-4-31b-it:free
+    backup_provider: openrouter
+  competitor_scout:       # Meta Llama via Groq
+    provider: freellmapi
+    model: llama-3.3-70b-versatile
+    backup_model: nvidia/nemotron-3.5-super-vl:free
+    backup_provider: openrouter
+  alternatives:           # Mistral
+    provider: freellmapi
+    model: mistral-small-latest
+    backup_model: google/gemma-4-26b-a4b-it:free
+    backup_provider: openrouter

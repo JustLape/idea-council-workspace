@@ -1,7 +1,7 @@
 [project]
-name = "llm-council"
+name = "idea-council"
 version = "0.1.0"
-description = "Your LLM Council"
+description = "Idea Council: a multi-model critique team that works an idea until it is exhausted"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
@@ -10,8 +10,20 @@ dependencies = [
     "python-dotenv>=1.0.0",
     "httpx>=0.27.0",
     "pydantic>=2.9.0",
+    "pyyaml>=6.0",
 ]
 
 [tool.uv]
 # Use the installed Python; uv-managed downloads fail inside this app's AppData sandbox.
 python-preference = "only-system"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3",
+    "pytest-asyncio>=0.24",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
