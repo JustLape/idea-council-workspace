@@ -57,10 +57,17 @@ def _error_message(resp: httpx.Response) -> str:
     return resp.text[:300] or resp.reason_phrase
 
 
+# Wording seen in daily-quota 429s: OpenRouter free tier ("free-models-per-day"; exact text unverified)
+# and FreeLLMAPI ("quota_exceeded").
+_QUOTA_HINTS = ("per-day", "per day", "daily", "quota")
+
+
 def classify_status(status: int, message: str) -> str:
     low = message.lower()
     if status in (400, 404, 422) and any(h in low for h in _JSON_PARAM_HINTS):
         return "unsupported_param"
+    if status == 429 and any(h in low for h in _QUOTA_HINTS):
+        return "quota"  # a daily allowance, not a short rate limit: retrying today cannot help
     return {
         400: "bad_request", 401: "auth", 402: "payment", 403: "forbidden", 404: "not_found",
         408: "timeout", 413: "bad_request", 422: "bad_request", 429: "rate_limit",

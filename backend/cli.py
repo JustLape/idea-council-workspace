@@ -131,7 +131,7 @@ async def run(args: argparse.Namespace) -> int:
         return await check_models(args.config)
 
     m = Manager()
-    pf = m.preflight(args.config, args.max_rounds)
+    pf = await m.preflight_live(args.config, args.max_rounds)
     est = pf["estimate"]
     _out(f"Config '{args.config}': round 1 ~{est['first_round']['expected']} calls "
          f"(worst {est['first_round']['worst_case']}), later rounds ~{est['later_round']['expected']}, "

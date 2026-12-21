@@ -271,6 +271,9 @@ class Gateway:
                     {"role": "user", "content": repair_prompt(perr or "invalid JSON", example)},
                 ]
 
+        if last_err is not None and last_err.kind == "quota" and all(p in provider_dead for _, p, _ in candidates):
+            # Every provider this role can use says today's allowance is gone: stop cleanly as a budget stop.
+            raise BudgetExceeded("provider_quota", f"provider daily quota used up ({last_err})")
         result.error = str(last_err) if last_err else "no usable model (provider disabled?)"
         result.error_kind = last_err.kind if last_err else "unknown"
         self.on_event({"type": "role_failed", "ctx": ctx, "error": result.error})

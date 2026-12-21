@@ -106,7 +106,7 @@ async def check_config(config_id: str):
 @app.get("/api/preflight")
 async def preflight(config: str = "council", max_rounds: int | None = None):
     try:
-        return manager.preflight(config, max_rounds)
+        return await manager.preflight_live(config, max_rounds)
     except (ValueError, FileNotFoundError) as e:
         raise HTTPException(400, str(e)) from None
 
@@ -124,7 +124,7 @@ async def list_sessions():
 @app.post("/api/sessions")
 async def create_session(req: CreateSession):
     if not req.mock:
-        pf = manager.preflight(req.config, req.max_rounds)
+        pf = await manager.preflight_live(req.config, req.max_rounds)
         if pf["missing_keys"]:
             raise HTTPException(400, "Missing API key: " + "; ".join(pf["missing_keys"]))
         if pf["exceeds_daily"] and not req.confirm_over_budget:

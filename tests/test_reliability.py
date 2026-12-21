@@ -111,3 +111,25 @@ async def test_every_attempt_is_logged_to_disk(tmp_path):
     await gw.call(cfg.seat("skeptic"), MSG, CritiqueOut, CTX)
     lines = next((tmp_path / "l").glob("calls-*.jsonl")).read_text(encoding="utf-8").splitlines()
     assert len(lines) == 2 and '"status":"error"' in lines[0] and '"requested_model"' in lines[1]
+
+
+def test_daily_quota_429_is_not_a_rate_limit():
+    from backend.llm.client import classify_status
+
+    assert classify_status(429, "Rate limit exceeded: free-models-per-day") == "quota"
+    assert classify_status(429, '{"error":{"type":"quota_exceeded"}}') == "quota"
+    assert classify_status(429, "Rate limit exceeded, retry shortly") == "rate_limit"
+
+
+async def test_quota_exhaustion_stops_session_as_budget(make_ctx):
+    from backend.engine.loop import Runner
+
+    # The skeptic's model and its backup are both on OpenRouter: once OpenRouter says the day's
+    # quota is used up, the run must stop as a budget stop - without retrying or burning time.
+    plan = {("critique", "skeptic", 1): ["quota"]}
+    c = make_ctx(mock=MockLLM(fail_plan=plan))
+    await Runner(c).run()
+    s = c.session
+    assert s.state == "budget" and "quota" in s.stop_evidence
+    quota_calls = [r for r in c.gw.records if r.error_kind == "quota"]
+    assert len(quota_calls) == 1  # not retried, backup on the same provider skipped

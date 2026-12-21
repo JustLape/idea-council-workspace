@@ -55,7 +55,7 @@ def _point(idx: int, rephrase: int = 0, severity: str | None = None) -> dict:
 
 class MockLLM:
     def __init__(self, fail_plan: dict | None = None, fail_models: set[str] | None = None):
-        """fail_plan: {(stage, seat, round): ["rate_limit" | "server" | "garbage" | "auth", ...]}
+        """fail_plan: {(stage, seat, round): ["rate_limit" | "server" | "garbage" | "auth" | "quota", ...]}
         consumed one entry per attempt. fail_models: models that always return a server error."""
         self.fail_plan = {k: list(v) for k, v in (fail_plan or {}).items()}
         self.fail_models = set(fail_models or ())
@@ -76,6 +76,8 @@ class MockLLM:
                 raise LLMError("server", "mock 502", 502)
             if action == "auth":
                 raise LLMError("auth", "mock 401", 401)
+            if action == "quota":
+                raise LLMError("quota", "mock 429: free-models-per-day limit", 429)
             if action == "garbage":
                 return LLMResponse(content="Sorry, here are my thoughts without any JSON.", answered_model=req.model)
         last = next(

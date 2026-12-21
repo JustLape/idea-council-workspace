@@ -17,7 +17,7 @@ ErrorKind = Literal[
 
 RETRYABLE: set[str] = {"rate_limit", "server", "timeout", "network", "empty", "truncated"}
 # Errors where the same provider will refuse a backup model too.
-PROVIDER_WIDE: set[str] = {"auth", "payment", "forbidden"}
+PROVIDER_WIDE: set[str] = {"auth", "payment", "forbidden", "quota"}  # quota = provider's daily allowance used up
 
 
 def utcnow() -> str:

@@ -80,13 +80,17 @@ class Manager:
 
     # ------------------------------------------------------------------ budgets
 
-    def preflight(self, config_id: str, max_rounds: int | None = None) -> dict[str, Any]:
+    def preflight(self, config_id: str, max_rounds: int | None = None,
+                  provider_remaining: dict[str, int] | None = None) -> dict[str, Any]:
+        """Estimate vs. calls left today. provider_remaining: what providers themselves report as left."""
         cfg = load_config(config_id)
         est = estimate_session_calls(cfg, max_rounds)
         today = self.usage.today()
         left = cfg.budgets.max_calls_per_day - today["total"]
         for name in {r.provider for r in cfg.roles().values()}:
             left = min(left, cfg.providers[name].max_calls_per_day - today["providers"].get(name, 0))
+            if provider_remaining and name in provider_remaining:
+                left = min(left, provider_remaining[name])
         left = max(left, 0)
         warnings = []
         if est["to_exhaustion_expected"] > left:
@@ -104,6 +108,35 @@ class Manager:
                         if p.enabled and p.kind == "openrouter" and not p.api_key()]
         return {"estimate": est, "calls_left_today": left, "warnings": warnings, "missing_keys": missing_keys,
                 "exceeds_daily": est["to_exhaustion_expected"] > left}
+
+    async def openrouter_status(self) -> dict | None:
+        """OpenRouter's own view of this key's quota (cached 60 s). None without a key."""
+        cfg = load_config()
+        prov = cfg.providers.get("openrouter")
+        if not prov or not prov.api_key():
+            return None
+        if self._key_cache and time.time() - self._key_cache[0] < 60:
+            return self._key_cache[1]
+        client = HTTPClient(cfg.providers, timeout_s=20)
+        try:
+            status = await client.key_status("openrouter") or {}
+        except Exception as e:  # noqa: BLE001 - shown in the UI
+            status = {"error": f"{type(e).__name__}: {e}"[:200]}
+        finally:
+            await client.aclose()
+        self._key_cache = (time.time(), status)
+        return status
+
+    async def preflight_live(self, config_id: str, max_rounds: int | None = None) -> dict[str, Any]:
+        remaining = {}
+        cfg = load_config(config_id)
+        if any(r.provider == "openrouter" for r in cfg.roles().values()):
+            free = ((await self.openrouter_status()) or {}).get("free_model_daily_requests") or {}
+            if isinstance(free.get("remaining"), int):
+                remaining["openrouter"] = free["remaining"]
+        out = self.preflight(config_id, max_rounds, remaining)
+        out["source"] = "openrouter" if remaining else "local count"
+        return out
 
     async def usage_report(self) -> dict[str, Any]:
         cfg = load_config()
@@ -126,17 +159,8 @@ class Manager:
             out["providers"][name] = {"used": today["providers"].get(name, 0),
                                       "limit": limits.get(name, p.max_calls_per_day),
                                       "enabled": enabled.get(name, p.enabled), "key_present": p.api_key() is not None}
-        if self._key_cache and time.time() - self._key_cache[0] < 60:
-            out["openrouter_key"] = self._key_cache[1]
-        elif cfg.providers.get("openrouter") and cfg.providers["openrouter"].api_key():
-            client = HTTPClient(cfg.providers, timeout_s=20)
-            try:
-                status = await client.key_status("openrouter")
-            except Exception as e:  # noqa: BLE001 - shown in the UI
-                status = {"error": f"{type(e).__name__}: {e}"[:200]}
-            finally:
-                await client.aclose()
-            self._key_cache = (time.time(), status or {})
+        status = await self.openrouter_status()
+        if status is not None:
             out["openrouter_key"] = status
         free = (out.get("openrouter_key") or {}).get("free_model_daily_requests") or {}
         if isinstance(free.get("limit"), int) and "openrouter" in out["providers"]:

@@ -132,3 +132,14 @@ async def test_mock_runs_ignore_daily_quota(tmp_path):
         await asyncio.gather(*(t for t, _ in list(m.tasks.values())))
         assert m.store.load(s.id).state == "exhausted"
     assert m.usage.today()["total"] == 0
+
+
+async def test_preflight_uses_provider_reported_remaining(tmp_path, monkeypatch):
+    m = Manager(tmp_path)
+
+    async def fake_status():
+        return {"free_model_daily_requests": {"used": 30, "limit": 50, "remaining": 20}}
+
+    monkeypatch.setattr(m, "openrouter_status", fake_status)
+    pf = await m.preflight_live("council")
+    assert pf["calls_left_today"] == 20 and pf["exceeds_daily"] and pf["source"] == "openrouter"
