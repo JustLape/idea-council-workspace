@@ -1,0 +1,300 @@
+"""Model audition from the command line: which model fits which seat?
+
+    uv run python -m backend.audition --config council --idea-file idea.md --dry-run
+    uv run python -m backend.audition --config paid --session <id> --allow-paid --write-config seated
+
+Every candidate model (by default every model the config names, backups included) does each
+seat's critique task on the same framed idea; answers are scored by rules and ranked by
+anonymous judges (the config's chairman and researcher models); the report suggests a seating
+with one model family per seat. With --session the framing is reused (no call) and, if that
+session has a critique round, chairman candidates are auditioned on its synthesis task.
+Exit codes: 0 done, 1 error, 2 refused (budget, paid models without --allow-paid).
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import sys
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from .costs import TYPICAL_COMPLETION_TOKENS, TYPICAL_PROMPT_TOKENS, call_cost, is_free_model, price_of
+from .council_config import CONFIG_DIR, CouncilConfig, list_configs, load_config, model_family
+from .engine.audition import Entry, assign_seats, backups_for, chair_round, framed_copy, run_task
+from .engine.context import Ctx, EngineError
+from .engine.critique import run_framing
+from .engine.schemas import Session
+from .llm.client import HTTPClient
+from .llm.gateway import CallLog, Gateway
+from .llm.limits import BudgetExceeded, UsageTracker
+from .llm.mock import MockLLM
+from .manager import Manager
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def _out(msg: str) -> None:
+    print(msg, flush=True)
+
+
+def _err(msg: str) -> None:
+    print(msg, file=sys.stderr, flush=True)
+
+
+def candidate_pool(cfg: CouncilConfig) -> dict[str, str]:
+    """Every model the config names (seats, backups, fallbacks, chairman, researcher) -> provider."""
+    pool: dict[str, str] = {}
+    for role in [*cfg.active_seats(), cfg.chairman, cfg.researcher]:
+        for model, provider, _ in role.chain():
+            pool.setdefault(model, provider)
+    return pool
+
+
+def plan(cfg: CouncilConfig, seats: list[str], models: dict[str, str], judges: dict[str, str],
+         framing: bool, chair: bool) -> dict[str, Any]:
+    tasks = len(seats) + (1 if chair else 0)
+    calls = (1 if framing else 0) + tasks * (len(models) + len(judges))
+    return {"seats": seats, "models": list(models), "judges": list(judges), "chair": chair,
+            "framing_call": framing, "calls": calls}
+
+
+async def estimate_cost(m: Manager, cfg: CouncilConfig, p: dict[str, Any], pool: dict[str, str]) -> float | None:
+    """Rough dollars for the planned calls (typical call size, live prices); None if a price is unknown."""
+    if all(is_free_model(x) for x in [*p["models"], *p["judges"]]):
+        return 0.0
+    prices = await m.model_prices(cfg)
+    tasks = len(p["seats"]) + (1 if p["chair"] else 0)
+    total = 0.0
+    for model in [*p["models"], *p["judges"]]:
+        c = call_cost(price_of(prices, pool.get(model, "openrouter"), model),
+                      TYPICAL_PROMPT_TOKENS, TYPICAL_COMPLETION_TOKENS)
+        if c is None:
+            return None
+        total += c * tasks
+    return round(total, 4)
+
+
+def _short(model: str) -> str:
+    return model.split("/")[-1]
+
+
+def report(cfg: CouncilConfig, base: Session, results: dict[str, list[Entry]], seating: dict[str, dict],
+           p: dict[str, Any], stopped: str | None, spent: float, calls: int) -> str:
+    when = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    lines = [f"# Model audition: {cfg.name}", "",
+             f"- Idea: **{base.title}** · config `{cfg.config_id}` · {when}",
+             f"- Candidates: {len(p['models'])} models · judges: {', '.join(_short(j) for j in p['judges'])}",
+             f"- Model calls: {calls} · money spent: ${spent:.4f}",
+             "- Score = half rules (specific reasoning, cheap test, evidence, ties to the idea's claims, concrete"
+             " numbers) + half judges (anonymous ranking, 1 = best). One idea, one answer per model: trust"
+             " clear gaps, not small ones.",
+             "- Judges are candidates too and may favour their own answer; that is why judges from different"
+             " families are averaged.", ""]
+    if stopped:
+        lines += [f"**Stopped early:** {stopped}. Seats not reached are missing below.", ""]
+    lines += ["## Suggested seating", "", "| Seat | Now | Suggested | Score | Backups |", "|---|---|---|---|---|"]
+    for task, rec in seating.items():
+        lines.append(f"| {task} | {_short(rec['now'])} | **{_short(rec['model'])}** ({rec['family']}) | "
+                     f"{rec['score']:.2f} | {', '.join(_short(b) for b in rec['backups']) or '-'} |")
+    lines += ["", "The researcher is not auditioned (its job needs challenged points); it stays as configured.", ""]
+    for task, entries in results.items():
+        lines += [f"## {task}", "", "| Rank | Model | Family | Score | Rules | Judges | Points | Unique | Time | Note |",
+                  "|---|---|---|---|---|---|---|---|---|---|"]
+        ranked = sorted(entries, key=lambda e: -e.score)
+        for i, e in enumerate(ranked, 1):
+            judge = f"{e.judge:.2f}" if e.judge is not None else "-"
+            n = len(e.points) if e.synthesis is None else len(e.synthesis.top_risks)
+            note = (e.error or "")[:80] if not e.ok else "; ".join(e.comments)[:120]
+            lines.append(f"| {i} | {_short(e.model)} | {e.family} | {e.score:.2f} | {e.rule:.2f} | {judge} | "
+                         f"{n if e.ok else '-'} | {e.unique if e.ok else '-'} | {e.latency_ms / 1000:.0f}s | "
+                         f"{note.replace('|', '/')} |")
+        lines.append("")
+    return "\n".join(lines)
+
+
+def seating_yaml(cfg: CouncilConfig, seating: dict[str, dict], pool: dict[str, str]) -> dict[str, Any]:
+    out: dict[str, Any] = {"extends": f"{cfg.config_id}.yaml",
+                           "name": f"{cfg.name} - audition seating {datetime.now(timezone.utc):%Y-%m-%d}"}
+    seats = {s.id: s for s in cfg.seats}
+    for task, rec in seating.items():
+        role = cfg.chairman if task == "chairman" else seats[task]
+        entry: dict[str, Any] = {"model": rec["model"]}
+        if pool[rec["model"]] != role.provider:
+            entry["provider"] = pool[rec["model"]]
+        if rec["backups"]:
+            entry["backup_model"] = rec["backups"][0]
+            entry["backup_provider"] = pool[rec["backups"][0]]
+            entry["fallbacks"] = rec["backups"][1:]
+        if task == "chairman":
+            out["chairman"] = entry
+        else:
+            out.setdefault("seat_overrides", {})[task] = entry
+    return out
+
+
+async def run(args: argparse.Namespace) -> int:
+    m = Manager()
+    if args.config not in list_configs():
+        _err(f"Unknown config '{args.config}'. Choose from: {', '.join(list_configs())}")
+        return 1
+    cfg = load_config(args.config)
+    pool = candidate_pool(cfg)
+    if args.models:
+        pool = {x.strip(): pool.get(x.strip(), "openrouter") for x in args.models.split(",") if x.strip()}
+    seat_ids = [s.id for s in cfg.active_seats()]
+    if args.seats:
+        wanted = [x.strip() for x in args.seats.split(",") if x.strip()]
+        bad = [x for x in wanted if x not in {s.id for s in cfg.seats}]
+        if bad:
+            _err(f"Unknown seat(s): {', '.join(bad)}")
+            return 1
+        seat_ids = wanted
+    judge_ids = [x.strip() for x in args.judges.split(",")] if args.judges else \
+        list(dict.fromkeys([cfg.chairman.model, cfg.researcher.model]))
+    judges = {j: pool.get(j, cfg.chairman.provider) for j in judge_ids}
+
+    source: Session | None = None
+    if args.session:
+        source = m.store.load(args.session)
+        if source is None or not source.idea_neutral:
+            _err(f"Session {args.session} not found or never framed.")
+            return 1
+        idea = source.idea_original
+    elif args.idea_file:
+        idea = Path(args.idea_file).read_text(encoding="utf-8").strip()
+    elif args.idea:
+        idea = args.idea.strip()
+    else:
+        _err("Give --idea-file, --idea or --session.")
+        return 1
+    rnd = chair_round(source) if source and not args.no_chair else None
+    p = plan(cfg, seat_ids, pool, judges, framing=source is None, chair=rnd is not None)
+    _out(f"Audition plan: {len(seat_ids)} seat(s) x {len(pool)} models + {len(judges)} judge(s) per seat"
+         f"{' + chairman synthesis' if p['chair'] else ''} = {p['calls']} calls.")
+
+    if args.mock:
+        cfg.providers = {k: v.model_copy(update={"rpm_limit": 600, "max_calls_per_day": 10**6})
+                         for k, v in cfg.providers.items()}
+        cfg.budgets.max_calls_per_day = 10**6
+    else:
+        cost = await estimate_cost(m, cfg, p, pool)
+        if cost is None or cost > 0:
+            cap = args.max_usd or cfg.budgets.max_cost_per_session_usd or 1.0
+            _out(f"PAID models: about ${cost:.2f} (rough), hard stop at ${cap:.2f}." if cost is not None
+                 else f"PAID models with unknown prices; hard stop at ${cap:.2f}.")
+            if not args.allow_paid:
+                _err("Re-run with --allow-paid to accept (real money from your OpenRouter credits).")
+                return 2
+            cfg.budgets.max_cost_per_session_usd = cap
+        if any(is_free_model(x) for x in pool):
+            left = (await m.preflight_live(args.config))["calls_left_today"]
+            _out(f"Free calls left today: {left}.")
+            if p["calls"] > left and not args.yes:
+                _err("Not enough free calls left today; use fewer --models/--seats, wait for the UTC reset, "
+                     "or add --yes to run until the quota stops it.")
+                return 2
+    if args.dry_run:
+        return 0
+
+    cfg.budgets.max_calls_per_session = p["calls"] * 3  # room for retries and repairs
+    client: Any = MockLLM() if args.mock else HTTPClient(cfg.providers, timeout_s=cfg.budgets.call_timeout_s)
+    data = m.data_dir
+    usage = UsageTracker(data / "usage-mock") if args.mock else m.usage
+    gw = Gateway(cfg, client, usage, CallLog(data / ("logs-mock" if args.mock else "logs")),
+                 on_event=lambda ev: _out(f"  ... {ev['type']}: {ev.get('message') or ev.get('model') or ''}")
+                 if ev.get("type") in ("waiting", "skip") else None)
+    base = framed_copy(source) if source else Session(id=str(uuid.uuid4()), config_id=args.config, idea_original=idea)
+    ctx = Ctx(session=base, cfg=cfg, gw=gw, emit=lambda ev: None, save=lambda: None)
+    results: dict[str, list[Entry]] = {}
+    stopped: str | None = None
+    try:
+        if not args.mock:
+            await gw.load_capabilities()
+        if source is None:
+            await run_framing(ctx)
+        for seat in seat_ids:
+            _out(f"Seat {seat}:")
+            results[seat] = await run_task(ctx, seat, pool, judges, on_done=lambda e: _out(
+                f"  {_short(e.model):34} {'ok   ' + str(len(e.points)) + ' points' if e.ok else 'FAILED ' + (e.error or '')[:70]}"))
+        if rnd is not None and source is not None:
+            _out("Chairman (synthesis):")
+            chair_ctx = Ctx(session=source, cfg=cfg, gw=gw, emit=lambda ev: None, save=lambda: None)
+            results["chairman"] = await run_task(chair_ctx, "chairman", pool, judges, rnd, on_done=lambda e: _out(
+                f"  {_short(e.model):34} {'ok' if e.ok else 'FAILED ' + (e.error or '')[:70]}"))
+    except BudgetExceeded as e:
+        stopped = f"budget ({e})"
+    except EngineError as e:
+        _err(f"Audition stopped: {e}")
+        return 1
+    finally:
+        if hasattr(client, "aclose"):
+            await client.aclose()
+
+    score = {(t, e.model): e.score for t, es in results.items() for e in es}
+    families = {mdl: model_family(mdl) for mdl in pool}
+    seats_done = [s for s in seat_ids if s in results]
+    picks = assign_seats(seats_done, score, families)
+    if "chairman" in results:
+        best = max(results["chairman"], key=lambda e: e.score)
+        if best.score > 0:
+            picks["chairman"] = best.model
+    roles = {s.id: s for s in cfg.seats} | {"chairman": cfg.chairman}
+    seating = {t: {"now": roles[t].model, "model": mdl, "family": families[mdl], "score": score[(t, mdl)],
+                   "backups": backups_for(t, mdl, score, families)} for t, mdl in picks.items()}
+
+    stamp = datetime.now(timezone.utc).strftime("%Y-%m-%d-%H%M")
+    out_dir = Path(args.out) if args.out else ROOT / "reports"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    md = out_dir / f"audition-{stamp}-{args.config}{'-mock' if args.mock else ''}.md"
+    md.write_text(report(cfg, base, results, seating, p, stopped, gw.session_cost, gw.session_calls), encoding="utf-8")
+    raw = {t: [{**{k: v for k, v in e.__dict__.items() if k not in ("points", "synthesis")},
+                "score": e.score, "points": [x.model_dump() for x in e.points],
+                "synthesis": e.synthesis.model_dump() if e.synthesis else None} for e in es]
+           for t, es in results.items()}
+    (data / "auditions").mkdir(parents=True, exist_ok=True)
+    (data / "auditions" / f"{md.stem}.json").write_text(json.dumps(
+        {"plan": p, "seating": seating, "results": raw, "stopped": stopped}, indent=1), encoding="utf-8")
+    _out(f"\nReport: {md}")
+    for t, rec in seating.items():
+        _out(f"  {t:17} {_short(rec['now']):30} -> {_short(rec['model'])} ({rec['score']:.2f})")
+    if args.write_config and seating:
+        name = args.write_config
+        path = CONFIG_DIR / f"{name}.yaml"
+        if not name.replace("-", "").replace("_", "").isalnum() or path.exists():
+            _err(f"Not writing config '{name}': invalid name or it already exists.")
+            return 1
+        path.write_text("# Written by the model audition; see the audition report for the scores.\n"
+                        + yaml.safe_dump(seating_yaml(cfg, seating, pool), sort_keys=False), encoding="utf-8")
+        load_config(name)  # must load cleanly
+        _out(f"Wrote config/{name}.yaml (use it with --config {name}).")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(prog="python -m backend.audition", description=__doc__.split("\n")[0])
+    ap.add_argument("--config", default="council")
+    ap.add_argument("--idea-file")
+    ap.add_argument("--idea")
+    ap.add_argument("--session", help="reuse this session's framing (and audition the chairman on its round)")
+    ap.add_argument("--seats", help="comma-separated seat ids (default: all active seats)")
+    ap.add_argument("--models", help="comma-separated candidate model ids (default: every model the config names)")
+    ap.add_argument("--judges", help="comma-separated judge model ids (default: chairman and researcher models)")
+    ap.add_argument("--no-chair", action="store_true", help="skip the chairman audition")
+    ap.add_argument("--mock", action="store_true", help="fake models: free, for trying the tool")
+    ap.add_argument("--dry-run", action="store_true", help="show the plan, calls and cost, then stop")
+    ap.add_argument("--yes", action="store_true", help="run even if it needs more free calls than are left today")
+    ap.add_argument("--allow-paid", action="store_true", help="allow paid models (stops at the money cap)")
+    ap.add_argument("--max-usd", type=float, help="money cap for this audition (default: the config's, else $1)")
+    ap.add_argument("--write-config", metavar="NAME", help="write the suggested seating as config/NAME.yaml")
+    ap.add_argument("--out", help="report folder (default: reports/)")
+    return asyncio.run(run(ap.parse_args(argv)))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

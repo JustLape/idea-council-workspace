@@ -99,6 +99,24 @@ It also stops on:
 - **JSON.** Models that support `structured_outputs` get a strict JSON schema. Others get JSON mode or prompt-only JSON. Every reply is validated, repaired locally if possible, and otherwise retried once with the error shown to the model.
 - Make your own config with `extends: council.yaml` plus `enable_only: [...]` and `seat_overrides: {...}`. See `lean.yaml` and `mixed.yaml`.
 
+### Model audition: which model fits which seat?
+
+The seating in the configs is a judgment call (size, recency, one family per seat), not a test. The audition tests it:
+
+```powershell
+uv run python -m backend.audition --config council --idea-file idea.md --dry-run
+uv run python -m backend.audition --config paid --session <session-id> --allow-paid --write-config seated
+```
+
+- Every candidate model (by default every model the config names, backups included) does each seat's critique task on the same framed idea.
+- Each answer gets two scores, averaged:
+  - **rules** (free): spelled-out reasoning, a cheap test, evidence, ties to the idea's claims, concrete numbers, severity; a repeated point counts once;
+  - **judges**: the config's chairman and researcher models rank all answers for a seat, anonymously and in shuffled order. Judges are candidates too and may favour their own answer, which is why two judges from different families are averaged.
+- The report (`reports/audition-*.md`) ranks the models per seat and suggests a seating with **one family per seat** (best total score, not seat-by-seat greedy) and two backups of other families each. `--write-config NAME` saves it as `config/NAME.yaml`, which extends the audited config.
+- `--session <id>` reuses that run's framing (one call fewer) and, when it has a critique round, also auditions **chairman** candidates on the synthesis task. The researcher is not auditioned.
+- Size and cost (2026-12-21): `council` 46 calls (free, needs the 1000/day limit); `paid` 106 calls, about $0.82 (120 calls, ~$0.93 with the chairman), stopping at the $1 cap; `--max-usd` raises it. Narrow it with `--seats` and `--models`. `--mock` tries the tool for free.
+- One idea and one answer per model is a small sample: trust clear gaps, not small ones.
+
 ### More families for free: FreeLLMAPI (optional)
 
 [FreeLLMAPI](https://github.com/tashfeenahmed/freellmapi) is a local router (MIT licence, "personal experimentation only"). It pools the free tiers of Google, Groq, Mistral and others behind one OpenAI-compatible endpoint.

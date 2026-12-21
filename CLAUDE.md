@@ -36,6 +36,7 @@ show it has run out of new, useful points, or when a budget runs out. User docs:
 | `backend/store.py`, `bus.py` | Session JSON in `data/sessions/` (atomic, UUID-validated). Event bus with replay, used for SSE |
 | `backend/report.py` | Markdown exhaustion report |
 | `backend/cli.py` | Headless runner, writes to `reports/` |
+| `backend/engine/audition.py`, `backend/audition.py` | Model audition: each candidate does a seat's task; rule score + anonymous judges; seating with one family per seat. CLI `python -m backend.audition` |
 | `frontend/src` | `App.jsx`, `components/{NewIdea,SessionView,RoundView,Panels,Sidebar,common}.jsx`, `api.js` (EventSource), `live.js` |
 | `.claude/skills/idea-council/SKILL.md` | Claude Code skill: run the CLI, read the report, draft experiments |
 

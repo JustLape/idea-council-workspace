@@ -146,6 +146,10 @@ class MockLLM:
                  "evidence_type": "reasoning", "evidence": "Step 1 ... Step 2 ...",
                  "what_would_settle_it": "Interview 10 target users.", "settleable_by_desk_research": False}
                 for i, lb in enumerate(labels)]}
+        if stage == "audition_judge":
+            labels = sorted(set(re.findall(r"^\[(C\d+)\]$", text, re.M)), key=lambda x: _h(seat + x))
+            return {"ranking": labels, "comments": [{"label": lb, "strength": "specific", "weakness": "no numbers"}
+                                                    for lb in labels[:1]]}
         if stage == "synthesis":
             v = int((re.search(r"CURRENT PROPOSAL \(v(\d+)\)", text) or [0, 1])[1])
             return {"verdict": "pivot", "confidence": 0.6, "verdict_rationale": "Demand is unproven.",
