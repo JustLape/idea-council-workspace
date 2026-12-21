@@ -1,0 +1,113 @@
+"""Rate limiter, budgets, retries/backoff, backup substitution."""
+
+import pytest
+
+from backend.council_config import load_config
+from backend.engine.schemas import CritiqueOut
+from backend.llm.gateway import CallLog, Gateway
+from backend.llm.limits import BudgetExceeded, TokenBucket, UsageTracker
+from backend.llm.mock import MockLLM
+from tests.conftest import FakeClock
+
+MSG = [{"role": "user", "content": "x"}]
+
+
+async def test_token_bucket_never_exceeds_rpm_in_any_minute():
+    clock = FakeClock()
+    bucket = TokenBucket(20, clock=clock, sleep=clock.sleep)
+    times = []
+    for _ in range(60):
+        await bucket.acquire()
+        times.append(clock.now)
+    for i, t in enumerate(times):
+        in_window = sum(1 for u in times[i:] if u < t + 60)
+        assert in_window <= 20
+    assert times[-1] > 60  # it really did slow down
+
+
+async def test_token_bucket_allows_small_burst_then_waits():
+    clock = FakeClock()
+    bucket = TokenBucket(20, capacity=2, clock=clock, sleep=clock.sleep)
+    assert await bucket.acquire() == 0 and await bucket.acquire() == 0
+    assert await bucket.acquire() > 0
+
+
+def test_usage_tracker_persists_and_enforces(tmp_path):
+    u = UsageTracker(tmp_path, day_fn=lambda: "2026-12-21")
+    for _ in range(3):
+        u.add("openrouter")
+    u2 = UsageTracker(tmp_path, day_fn=lambda: "2026-12-21")  # e.g. after a restart
+    assert u2.today()["providers"]["openrouter"] == 3
+    with pytest.raises(BudgetExceeded) as e:
+        u2.check("openrouter", provider_limit=3, daily_limit=100)
+    assert e.value.scope == "provider_daily"
+    with pytest.raises(BudgetExceeded) as e:
+        u2.check("other", provider_limit=100, daily_limit=3)
+    assert e.value.scope == "daily"
+    assert UsageTracker(tmp_path, day_fn=lambda: "2026-12-22").today()["total"] == 0  # new UTC day
+
+
+def _gw(tmp_path, mock, **budgets):
+    cfg = load_config("lean")
+    for k, v in budgets.items():
+        setattr(cfg.budgets, k, v)
+    clock = FakeClock()
+    events = []
+    gw = Gateway(cfg, mock, UsageTracker(tmp_path / "u"), CallLog(tmp_path / "l"), on_event=events.append,
+                 sleep=clock.sleep, clock=clock)
+    return gw, cfg, clock, events
+
+
+CTX = {"stage": "critique", "seat": "skeptic", "round": 1}
+
+
+async def test_retry_with_backoff_then_success(tmp_path):
+    mock = MockLLM(fail_plan={("critique", "skeptic", 1): ["rate_limit"]})
+    gw, cfg, clock, _ = _gw(tmp_path, mock)
+    res = await gw.call(cfg.seat("skeptic"), MSG, CritiqueOut, CTX)
+    assert res.ok and not res.substituted
+    assert [r.status for r in res.records] == ["error", "ok"]
+    assert res.records[0].error_kind == "rate_limit"
+
+
+async def test_exponential_backoff_on_server_errors(tmp_path):
+    mock = MockLLM(fail_plan={("critique", "skeptic", 1): ["server", "server", "server"]})
+    gw, cfg, clock, _ = _gw(tmp_path, mock, max_retries=2, backoff_base_s=2)
+    res = await gw.call(cfg.seat("skeptic"), MSG, CritiqueOut, CTX)
+    backoffs = [s for s in clock.slept if s >= 1.5]  # ignore rate-limiter waits
+    assert backoffs[:2][0] >= 2 and backoffs[1] >= 4  # 2s, then 4s
+    assert res.ok and res.substituted  # third server error -> backup model
+
+
+async def test_backup_model_is_marked_as_substitution(tmp_path):
+    seat = load_config("lean").seat("skeptic")
+    gw, cfg, _, events = _gw(tmp_path, MockLLM(fail_models={seat.model}))
+    res = await gw.call(cfg.seat("skeptic"), MSG, CritiqueOut, CTX)
+    assert res.ok and res.substituted and res.answered_model == seat.backup_model
+    assert res.records[-1].substituted and res.records[-1].is_backup
+    assert any(e["type"] == "substitution" for e in events)
+
+
+async def test_auth_error_is_not_retried_and_skips_same_provider_backup(tmp_path):
+    mock = MockLLM(fail_plan={("critique", "skeptic", 1): ["auth"]})
+    gw, cfg, _, events = _gw(tmp_path, mock)
+    res = await gw.call(cfg.seat("skeptic"), MSG, CritiqueOut, CTX)
+    assert not res.ok and res.error_kind == "auth" and len(res.records) == 1
+    assert any(e["type"] == "role_failed" for e in events)
+
+
+async def test_session_budget_is_enforced(tmp_path):
+    gw, cfg, _, _ = _gw(tmp_path, MockLLM(), max_calls_per_session=2)
+    await gw.call(cfg.seat("skeptic"), MSG, CritiqueOut, CTX)
+    await gw.call(cfg.seat("skeptic"), MSG, CritiqueOut, CTX)
+    with pytest.raises(BudgetExceeded) as e:
+        await gw.call(cfg.seat("skeptic"), MSG, CritiqueOut, CTX)
+    assert e.value.scope == "session"
+
+
+async def test_every_attempt_is_logged_to_disk(tmp_path):
+    mock = MockLLM(fail_plan={("critique", "skeptic", 1): ["server"]})
+    gw, cfg, _, _ = _gw(tmp_path, mock)
+    await gw.call(cfg.seat("skeptic"), MSG, CritiqueOut, CTX)
+    lines = next((tmp_path / "l").glob("calls-*.jsonl")).read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 2 and '"status":"error"' in lines[0] and '"requested_model"' in lines[1]
