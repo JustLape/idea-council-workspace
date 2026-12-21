@@ -20,8 +20,9 @@ def new_round(c: Ctx) -> RoundRecord:
 
 
 def count_round_calls(c: Ctx, rnd: RoundRecord) -> None:
-    rnd.calls = sum(1 for r in c.gw.records if r.round == rnd.number)
+    rnd.calls = sum(1 for r in c.gw.records if r.round == rnd.number and r.billed)
     c.session.calls_used = c.gw.session_calls
+    c.session.cost_usd = round(c.gw.session_cost, 6)
 
 
 async def run_round(c: Ctx, rnd: RoundRecord) -> RoundRecord:

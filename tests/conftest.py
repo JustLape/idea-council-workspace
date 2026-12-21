@@ -63,3 +63,8 @@ def _offline(monkeypatch):
         return None
 
     monkeypatch.setattr(Manager, "openrouter_status", _no_status)
+
+    async def _no_prices(self, cfg):
+        return {}
+
+    monkeypatch.setattr(Manager, "model_prices", _no_prices)

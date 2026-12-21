@@ -79,6 +79,7 @@ export default function SessionView({ sessionId, onChanged }) {
           <div className="small muted">
             {s.config_snapshot?.name || s.config_id} · {s.mode} mode{s.mock && ' · DEMO (fake models)'} · {s.rounds.length}/
             {s.max_rounds} rounds · {s.calls_used} calls · {s.failures} failures · {s.substitutions} substitutions
+            {s.cost_usd > 0 && ` · ` + '$' + s.cost_usd.toFixed(4) + ' spent'}
           </div>
         </div>
         <div className="head-actions">

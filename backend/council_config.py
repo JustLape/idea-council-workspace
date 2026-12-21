@@ -131,6 +131,8 @@ class Budgets(BaseModel):
     max_evidence_attempts_per_point: int = Field(2, ge=1, le=5)
     # When every model a role may use is busy upstream (free, not billed), wait and try again.
     upstream_patience_s: list[float] = Field(default_factory=lambda: [20.0, 60.0])
+    # Hard money cap per session in US dollars (paid models only; free models cost 0). None = no cap.
+    max_cost_per_session_usd: float | None = Field(None, gt=0)
 
 
 class StopRule(BaseModel):

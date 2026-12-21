@@ -471,6 +471,7 @@ class Session(BaseModel):
     stop_evidence: str | None = None
     error: str | None = None
     calls_used: int = 0
+    cost_usd: float = 0.0  # money spent (paid models); free models cost 0
     failures: int = 0
     substitutions: int = 0
     warnings: list[str] = Field(default_factory=list)

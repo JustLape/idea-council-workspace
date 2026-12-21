@@ -18,6 +18,7 @@ from .bus import EventBus
 from .council_config import (
     ROOT, config_summary, estimate_round_calls, estimate_session_calls, list_configs, load_config,
 )
+from .costs import estimate_run_cost, is_free_model, uses_paid_models
 from .engine.context import Ctx
 from .engine.loop import Runner, apply_user_input
 from .engine.schemas import Session, UserInput
@@ -60,6 +61,7 @@ class Manager:
         self._sleep, self._clock = sleep, clock
         self.tasks: dict[str, tuple[asyncio.Task, Runner]] = {}
         self._key_cache: tuple[float, dict] | None = None
+        self._price_cache: tuple[float, dict] | None = None
 
     # ------------------------------------------------------------------ startup
 
@@ -129,10 +131,28 @@ class Manager:
         self._key_cache = (time.time(), status)
         return status
 
+    async def model_prices(self, cfg) -> dict:
+        """Live per-token prices from each enabled provider's model list (cached 1 hour)."""
+        if self._price_cache and time.time() - self._price_cache[0] < 3600:
+            return self._price_cache[1]
+        client = HTTPClient(cfg.providers, timeout_s=30)
+        try:
+            for name, prov in cfg.providers.items():
+                if prov.enabled:
+                    try:
+                        await client.list_models(name)
+                    except Exception as e:  # noqa: BLE001 - estimate just marks prices unknown
+                        log.warning("could not list models for %s: %s", name, e)
+        finally:
+            await client.aclose()
+        self._price_cache = (time.time(), client.model_prices)
+        return client.model_prices
+
     async def preflight_live(self, config_id: str, max_rounds: int | None = None) -> dict[str, Any]:
         remaining = {}
         cfg = load_config(config_id)
-        if any(r.provider == "openrouter" for r in cfg.roles().values()):
+        # OpenRouter's free-request allowance only limits configs that use :free models.
+        if any(r.provider == "openrouter" and is_free_model(r.model) for r in cfg.roles().values()):
             free = ((await self.openrouter_status()) or {}).get("free_model_daily_requests") or {}
             if isinstance(free.get("remaining"), int):
                 remaining["openrouter"] = free["remaining"]
@@ -140,6 +160,17 @@ class Manager:
                 self.usage.reconcile("openrouter", free["used"])  # OpenRouter's count is the authority
         out = self.preflight(config_id, max_rounds, remaining)
         out["source"] = "openrouter" if remaining else "local count"
+        if uses_paid_models(cfg):
+            cost = estimate_run_cost(cfg, await self.model_prices(cfg), out["estimate"])
+            out["cost"] = cost
+            out["paid"] = True
+            if cost["unknown_prices"]:
+                out["warnings"].append("No live price for: " + ", ".join(cost["unknown_prices"]) + " (estimate too low).")
+            if cfg.budgets.max_cost_per_session_usd is None:
+                out["warnings"].append("This config uses PAID models and has no money cap (max_cost_per_session_usd).")
+            out["warnings"].append(
+                f"PAID run: about ${cost['to_exhaustion_usd']:.2f} expected (rough), stops at "
+                f"${cfg.budgets.max_cost_per_session_usd or 0:.2f}. Money comes from your OpenRouter credits.")
         return out
 
     async def usage_report(self) -> dict[str, Any]:
@@ -209,7 +240,7 @@ class Manager:
         usage = UsageTracker(self.data_dir / "usage-mock") if s.mock else self.usage
         log_dir = self.data_dir / "logs-mock" if s.mock else self.log_dir
         gw = Gateway(cfg, client, usage, SessionCallLog(log_dir, self.store, s.id), on_event=emit,
-                     session_calls=s.calls_used, sleep=self._sleep, clock=self._clock)
+                     session_calls=s.calls_used, session_cost=s.cost_usd, sleep=self._sleep, clock=self._clock)
 
         def save() -> None:
             s.updated_at = utcnow()

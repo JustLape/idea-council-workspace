@@ -49,6 +49,7 @@ class CreateSession(BaseModel):
     max_rounds: int | None = Field(None, ge=1, le=20)
     mock: bool = False
     confirm_over_budget: bool = False
+    confirm_paid: bool = False  # paid models spend real money: the user must confirm each run
 
 
 class ContinueSession(BaseModel):
@@ -127,6 +128,8 @@ async def create_session(req: CreateSession):
         pf = await manager.preflight_live(req.config, req.max_rounds)
         if pf["missing_keys"]:
             raise HTTPException(400, "Missing API key: " + "; ".join(pf["missing_keys"]))
+        if pf.get("paid") and not req.confirm_paid:
+            raise HTTPException(409, {"message": "paid_confirm", **pf})
         if pf["exceeds_daily"] and not req.confirm_over_budget:
             raise HTTPException(409, {"message": "over_budget", **pf})
     try:

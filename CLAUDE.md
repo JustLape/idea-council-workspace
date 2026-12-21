@@ -18,11 +18,12 @@ show it has run out of new, useful points, or when a budget runs out. User docs:
 
 | Path | What |
 |---|---|
-| `config/*.yaml` | Councils. `council.yaml` is the default (7 seats). `lean.yaml` and `mixed.yaml` use `extends`, `enable_only` and `seat_overrides` |
+| `config/*.yaml` | Councils. `council.yaml` is the default (7 seats). `lean.yaml`, `mixed.yaml` and `paid.yaml` (cheap paid models, $1 cap) use `extends`, `enable_only` and `seat_overrides` |
 | `backend/council_config.py` | Pydantic config, YAML loading, model-family detection, diversity warnings, call estimates |
 | `backend/llm/client.py` | OpenAI-compatible HTTP client (OpenRouter, FreeLLMAPI). Maps errors to kinds; reads annotations and `X-Routed-Via` |
 | `backend/llm/gateway.py` | Every model call goes through `Gateway.call`. Covers budgets, the per-provider token bucket, the concurrency cap, timeouts, backoff on 429/5xx, the backup model (marked `substituted`), JSON mode fallback (schema, then object, then prompt), one LLM repair call, and per-attempt `CallRecord` logs |
 | `backend/llm/structured.py` | Lenient JSON extraction and repair |
+| `backend/costs.py` | Per-call cost (provider `usage.cost`, else tokens × live price) and paid-run estimates |
 | `backend/llm/limits.py` | `TokenBucket`, `UsageTracker` (daily counts in `data/usage/`) |
 | `backend/llm/mock.py` | Deterministic fake LLM, used by tests and demo mode |
 | `backend/engine/schemas.py` | Model output schemas (lenient) and stored state (`Session`, `Point`, `Ledger`, `RoundRecord`, `Proposal`) |

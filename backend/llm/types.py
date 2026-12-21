@@ -16,7 +16,6 @@ ErrorKind = Literal[
 ]
 
 RETRYABLE: set[str] = {"rate_limit", "server", "timeout", "network", "empty", "truncated"}
-# Errors where the same provider will refuse a backup model too.
 # Model-specific trouble upstream (free endpoints are shared): skip to the next model at once
 # and avoid this model for a while, instead of retrying it and burning quota.
 MODEL_COOLDOWN_S: dict[str, float] = {"upstream_busy": 120, "unavailable": 900}
@@ -25,7 +24,10 @@ NOT_BILLED: set[str] = {"upstream_busy", "unavailable", "rate_limit", "quota", "
                         "network", "not_found", "unsupported_param"}
 # Failures for which waiting and trying the whole chain again is worth it (they cost nothing).
 WAIT_AND_RETRY: set[str] = {"upstream_busy", "unavailable", "rate_limit"}
+# Errors where the same provider will refuse a backup model too.
 PROVIDER_WIDE: set[str] = {"auth", "payment", "forbidden", "quota"}  # quota = provider's daily allowance used up
+# A model that timed out twice is skipped for this long (its calls are billed and slow).
+TIMEOUT_COOLDOWN_S = 600.0
 
 
 def utcnow() -> str:
@@ -89,6 +91,7 @@ class CallRecord(BaseModel):
 
     ts: str = Field(default_factory=utcnow)
     billed: bool = True  # False when the request never reached a model (busy/degraded/network refusal)
+    cost_usd: float | None = None  # provider-reported, else estimated from tokens x live price
     reasoning_effort: str | None = None
     session_id: str | None = None
     round: int | None = None

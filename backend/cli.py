@@ -140,6 +140,11 @@ async def run(args: argparse.Namespace) -> int:
     _out(f"Config '{args.config}': round 1 ~{est['first_round']['expected']} calls "
          f"(worst {est['first_round']['worst_case']}), later rounds ~{est['later_round']['expected']}, "
          f"~{est['to_exhaustion_expected']} calls to reach exhaustion. Calls left today: {pf['calls_left_today']}.")
+    if pf.get("cost"):
+        c = pf["cost"]
+        _out(f"PAID models: ~${c['first_round_usd']:.2f} round 1, ~${c['later_round_usd']:.2f} per later round, "
+             f"~${c['to_exhaustion_usd']:.2f} to reach exhaustion; hard cap ${c['cap_usd'] or 0:.2f} per run "
+             f"({c['assumption']}).")
     if args.dry_run:
         _out(json.dumps(est["first_round"]["breakdown"]))
         return 0
@@ -154,6 +159,10 @@ async def run(args: argparse.Namespace) -> int:
             return 2
         for w in pf["warnings"]:
             _out(f"WARNING: {w}")
+        if pf.get("paid") and not args.allow_paid:
+            _err("This config uses PAID models (real money from your OpenRouter credits). "
+                 "Re-run with --allow-paid to accept the estimate and the cap shown above.")
+            return 2
         if pf["exceeds_daily"] and not args.yes:
             if not sys.stdin.isatty() or input("Run anyway? It will stop when the budget runs out. [y/N] ").strip().lower() != "y":
                 _err("Not started (over budget). Use --yes to run anyway, or a leaner config.")
@@ -186,7 +195,7 @@ async def run(args: argparse.Namespace) -> int:
     path = out_dir / f"{dt.date.today().isoformat()}-{slugify(name)}{'-demo' if s.mock else ''}.md"
     path.write_text(render_report(s), encoding="utf-8")
     _out(f"\nResult: {s.state} - {s.stop_evidence or s.error or s.stop_reason}")
-    _out(f"Calls: {s.calls_used} · failures: {s.failures} · substitutions: {s.substitutions}")
+    _out(f"Calls: {s.calls_used} · failures: {s.failures} · substitutions: {s.substitutions} · cost: ${s.cost_usd:.4f}")
     _out(f"REPORT: {path}")
     return 1 if s.state == "error" else 0
 
@@ -206,6 +215,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--max-rounds", type=int, default=None)
     p.add_argument("--mock", action="store_true", help="fake models: free demo, no API calls")
     p.add_argument("--yes", action="store_true", help="run even if the estimate exceeds today's remaining calls")
+    p.add_argument("--allow-paid", action="store_true",
+                   help="allow configs with paid models (real money; stops at the config's money cap)")
     p.add_argument("--dry-run", action="store_true", help="print the call estimate and exit")
     p.add_argument("--check-models", action="store_true", help="check the configured models exist, then exit")
     p.add_argument("--out", help="report folder (default: reports/)")

@@ -140,7 +140,7 @@ budgets:
   max_calls_per_day: 1000         # across all providers
   max_parallel: 4
   call_timeout_s: 180
-  max_retries: 1                  # retries on the same model (429/5xx/timeout) before the backup
+  max_retries: 1                  # retries on the same model (429/5xx) before the next model; a timeout moves on at once
   backoff_base_s: 2
   backoff_max_s: 60
   max_challenges_per_round: 4     # impossibility challenges per round

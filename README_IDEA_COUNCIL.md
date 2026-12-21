@@ -12,13 +12,7 @@ Built on [karpathy/llm-council](https://github.com/karpathy/llm-council). The st
 ## Quick start (Windows)
 
 1. **Install the tools.** You need Python 3.11+, [uv](https://docs.astral.sh/uv/) and Node.js 20+. uv is in `%USERPROFILE%\.local\bin`.
-2. **Get a key.** Create an OpenRouter key at https://openrouter.ai/keys. Put it in a file named `.env` in this folder. The file holds exactly one line, with no quotes, no spaces and no `export`:
-
-   ```
-   OPENROUTER_API_KEY=sk-or-v1-...
-   ```
-
-   If the server log says `python-dotenv could not parse statement starting at line 1`, that line is malformed and the key is not loaded. A stray character, a BOM or a missing `=` can cause this.
+2. **Get a key.** Create an OpenRouter key at https://openrouter.ai/keys. Put it in a file named `.env` in this folder, either as `OPENROUTER_API_KEY=sk-or-v1-...` or as the bare key on its own line (`sk-or-v1-...`; recognised by its `sk-or-` prefix). No quotes, no spaces, no `export`. A FreeLLMAPI key can be a bare `freellmapi-...` line too.
 3. **Start it.** Double-click `start.bat`, or run `powershell -ExecutionPolicy Bypass -File .\start.ps1`. The browser opens http://127.0.0.1:5173.
 4. **Try it.** Tick **Demo mode** to try everything with fake models first. It is free and makes no API calls.
 
@@ -85,6 +79,11 @@ It also stops on:
 - **Web search is paid even with free models.** The `web` plugin costs per request, roughly $0.001–0.015 depending on the engine, plus per-result fees for some engines. It is **off** by default.
   - Turning it on (`web_search.enabled: true` in a config) lets the researcher fetch sources. Only URLs that come back from the search are marked `verified`.
   - Ask yourself whether it is worth it. Expect ≤ 1 search per round.
+- **Paid council (`paid`, optional).** On 2026-12-21 the shared free endpoints refused most requests ("busy upstream", "degraded") or timed out, so a full free run could take hours or fail. `config/paid.yaml` uses cheap paid models instead: 7 seats from 7 families, a Qwen chairman and a MiniMax researcher (8 families seen by the user's idea, 9 in all).
+  - Expected cost (live prices, rough: ~10k prompt + 4k output tokens per call): ~$0.16 for round 1, ~$0.13 per later round, **~$0.43 for a full run to exhaustion**.
+  - **Hard cap: `max_cost_per_session_usd: 1.00`.** The run stops cleanly with reason *budget* when it is reached. Each call's cost comes from OpenRouter's own `usage.cost` when reported, otherwise tokens × live price.
+  - It never starts by accident: the UI shows the estimate and asks **Spend up to $1.00 and start**; the CLI needs `--allow-paid`.
+  - Spent money is shown in the session header, the CLI summary and the report.
 - Free model lists change. Before a run, click **Check models are available** in the UI, or run `--check-models`. Every seat has a backup model, and when it is used, it is shown as a substitution.
 
 ## Choosing models (`config/*.yaml`)
@@ -144,7 +143,12 @@ The Claude Code skill `.claude/skills/idea-council/SKILL.md` does the rest of th
 ## Reliability
 
 - **Rate limits.** A concurrency cap (`max_parallel`) plus a token bucket per provider (`rpm_limit`, default 20).
-- **Retries.** Exponential backoff with jitter on 429/5xx, honouring `Retry-After`. Each call has a timeout. A call is retried once, then the backup model is used, and that is marked visibly.
+- **Fallback chains.** Each seat has a model, a `backup_model` and a `fallbacks` list, all from named families. When a model fails, the next one in the chain answers, and that is shown as a substitution.
+- **Retries.** Exponential backoff with jitter on 429/5xx, honouring `Retry-After`; one retry on the same model, then the next model.
+  - **Timeouts** (`call_timeout_s`, 180s) are billed, so a timed-out model is not retried: the next model answers. A model that times out twice is skipped for 10 minutes.
+  - **"Busy upstream" / "degraded"** refusals on free models are not billed by OpenRouter and are not counted here. The model is skipped for 2 or 15 minutes. If every model in a chain refuses, the gateway waits 20s, then 60s (`upstream_patience_s`) and tries the chain again.
+  - **Empty or truncated answers** (the model spent its output budget on reasoning) are retried once with reasoning effort `low`, otherwise the next model answers. `max_tokens` is 16000 and reasoning effort `medium` by default.
+- **Daily count sync.** Before a run the local daily counter is reset to OpenRouter's own count, so refusals OpenRouter did not bill never eat your allowance.
 - **Logs.** Every attempt is logged: `data/logs/calls-YYYY-MM-DD.jsonl` and `data/sessions/<id>.calls.jsonl`. The log records the requested and answering model, latency, tokens, status, any JSON repair, and the error. The UI's **Calls** tab and the report show the same data.
 - **Budgets.**
 
@@ -153,6 +157,7 @@ The Claude Code skill `.claude/skills/idea-council/SKILL.md` does the rest of th
   | `max_rounds` | 6 |
   | `max_calls_per_session` | 160 |
   | `max_calls_per_day` | 1000, and per provider |
+  | `max_cost_per_session_usd` | none; `paid` sets $1.00 |
 
   Daily counts are in UTC and persist in `data/usage/`. Demo runs are counted separately and never touch the real quota.
 - **Sessions.** Sessions persist as JSON. A server restart marks a running session `interrupted`; **Resume** continues it. **Export Markdown** downloads the report.

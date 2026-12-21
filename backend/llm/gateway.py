@@ -20,10 +20,11 @@ from typing import Any, Callable, TypeVar
 
 from pydantic import BaseModel
 
+from ..costs import call_cost, price_of
 from ..council_config import CouncilConfig, ModelRole
 from .limits import BudgetExceeded, Sleep, TokenBucket, UsageTracker, utc_day
 from .structured import parse_structured, repair_prompt
-from .types import MODEL_COOLDOWN_S, NOT_BILLED, PROVIDER_WIDE, WAIT_AND_RETRY, CallRecord, JsonMode, LLMClient, LLMError, LLMRequest
+from .types import MODEL_COOLDOWN_S, TIMEOUT_COOLDOWN_S, NOT_BILLED, PROVIDER_WIDE, WAIT_AND_RETRY, CallRecord, JsonMode, LLMClient, LLMError, LLMRequest
 
 log = logging.getLogger("idea_council.calls")
 T = TypeVar("T", bound=BaseModel)
@@ -84,6 +85,7 @@ class Gateway:
         call_log: CallLog,
         on_event: Callable[[dict], None] | None = None,
         session_calls: int = 0,
+        session_cost: float = 0.0,
         sleep: Sleep = asyncio.sleep,
         clock: Callable[[], float] = time.monotonic,
     ):
@@ -93,6 +95,8 @@ class Gateway:
         self.call_log = call_log
         self.on_event = on_event or (lambda e: None)
         self.session_calls = session_calls
+        self.session_cost = session_cost
+        self._timeouts: dict[tuple[str, str], int] = {}
         self._sleep = sleep
         self._sem = asyncio.Semaphore(cfg.budgets.max_parallel)
         self._buckets = {
@@ -144,6 +148,16 @@ class Gateway:
             return "object"
         return "prompt"
 
+    def _charge(self, rec: CallRecord, resp, provider: str, model: str) -> None:
+        """Record what this call cost (provider's figure, else tokens x live price) and add it up."""
+        cost = resp.cost
+        if cost is None:
+            prices = getattr(self.client, "model_prices", {})
+            cost = call_cost(price_of(prices, provider, model), resp.prompt_tokens, resp.completion_tokens)
+        if cost is not None:
+            rec.cost_usd = float(cost)
+            self.session_cost += float(cost)
+
     def _supports(self, provider: str, model: str, param: str) -> bool:
         """True if the provider's model list says the model accepts this request parameter."""
         return param in (self.caps.get(provider, {}).get(model) or [])
@@ -155,6 +169,10 @@ class Gateway:
         if self.session_calls >= b.max_calls_per_session:
             raise BudgetExceeded(
                 "session", f"session call budget reached ({self.session_calls}/{b.max_calls_per_session})"
+            )
+        if b.max_cost_per_session_usd is not None and self.session_cost >= b.max_cost_per_session_usd:
+            raise BudgetExceeded(
+                "cost", f"session money cap reached (${self.session_cost:.4f} of ${b.max_cost_per_session_usd:.2f})"
             )
         self.usage.check(provider, self.cfg.providers[provider].max_calls_per_day, b.max_calls_per_day)
 
@@ -279,6 +297,14 @@ class Gateway:
                                 effort = "low"
                                 continue
                             break
+                        if e.kind == "timeout":
+                            # A timed-out call is billed, and the same model is usually just as slow on a
+                            # retry: move to the next model. After two timeouts, skip the model for a while.
+                            n = self._timeouts[(provider, model)] = self._timeouts.get((provider, model), 0) + 1
+                            if n >= 2:
+                                self._cool[(provider, model)] = self._clock() + TIMEOUT_COOLDOWN_S
+                                self._cool_reason[(provider, model)] = f"timed out {n} times"
+                            break
                         if e.retryable and attempt <= self.cfg.budgets.max_retries:
                             await self._sleep(self._backoff(attempt, e))
                             continue
@@ -292,6 +318,7 @@ class Gateway:
                     rec.answered_model = resp.answered_model or model
                     rec.upstream_provider = resp.upstream_provider
                     rec.prompt_tokens, rec.completion_tokens = resp.prompt_tokens, resp.completion_tokens
+                    self._charge(rec, resp, provider, model)
                     if out_cls is None:
                         self._record(rec, mine)
                         return self._success(result, resp, None, model, provider, is_backup)

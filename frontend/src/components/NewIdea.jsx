@@ -6,6 +6,18 @@ import { shortModel } from '../util';
 const SAMPLE =
   'A mobile app that finds outdoor pull-up bars on a map, with user-submitted photos and ratings.';
 
+const usd = (x) => '$' + Number(x ?? 0).toFixed(2);
+
+function CostLine({ cost }) {
+  if (!cost) return null;
+  return (
+    <span>
+      ~{usd(cost.first_round_usd)} for round 1, ~{usd(cost.to_exhaustion_usd)} to reach "exhausted"; hard stop
+      at {usd(cost.cap_usd)} (rough estimate: {cost.assumption}).
+    </span>
+  );
+}
+
 export default function NewIdea({ configs, onCreated }) {
   const [idea, setIdea] = useState('');
   const [configId, setConfigId] = useState('lean');
@@ -17,6 +29,8 @@ export default function NewIdea({ configs, onCreated }) {
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(false);
   const [overBudget, setOverBudget] = useState(null);
+  const [paidConfirm, setPaidConfirm] = useState(null);
+  const [confirmed, setConfirmed] = useState({ paid: false, over: false });
 
   const cfg = configs.find((c) => c.id === configId);
 
@@ -60,9 +74,11 @@ export default function NewIdea({ configs, onCreated }) {
     }
   };
 
-  const submit = async (confirm = false) => {
+  // Paid runs and over-budget runs each need an explicit click; the server enforces both.
+  const submit = async (ok = confirmed) => {
     setError(null);
     setBusy(true);
+    setConfirmed(ok);
     try {
       const s = await api.create({
         idea,
@@ -70,11 +86,13 @@ export default function NewIdea({ configs, onCreated }) {
         mode,
         mock,
         max_rounds: maxRounds ? Number(maxRounds) : null,
-        confirm_over_budget: confirm,
+        confirm_over_budget: ok.over,
+        confirm_paid: ok.paid,
       });
       onCreated(s.id);
     } catch (e) {
-      if (e.status === 409 && e.detail?.message === 'over_budget') setOverBudget(e.detail);
+      if (e.status === 409 && e.detail?.message === 'paid_confirm') setPaidConfirm(e.detail);
+      else if (e.status === 409 && e.detail?.message === 'over_budget') setOverBudget(e.detail);
       else setError(e.message);
     } finally {
       setBusy(false);
@@ -208,6 +226,14 @@ export default function NewIdea({ configs, onCreated }) {
                   ≥ {est.min_rounds_to_exhaust} rounds, ~{est.to_exhaustion_expected} calls
                 </td>
               </tr>
+              {preflight.cost && (
+                <tr>
+                  <td>Money (paid models)</td>
+                  <td>
+                    {mock ? 'nothing in demo mode' : <CostLine cost={preflight.cost} />}
+                  </td>
+                </tr>
+              )}
               <tr>
                 <td>Calls left today</td>
                 <td>
@@ -222,12 +248,26 @@ export default function NewIdea({ configs, onCreated }) {
       )}
 
       {error && <div className="error">{error}</div>}
+      {paidConfirm && (
+        <div className="confirm-box">
+          <p>
+            <b>This council uses PAID models: real money from your OpenRouter credits.</b>{' '}
+            <CostLine cost={paidConfirm.cost} />
+          </p>
+          <button onClick={() => { setPaidConfirm(null); submit({ ...confirmed, paid: true }); }} disabled={busy}>
+            Spend up to {usd(paidConfirm.cost?.cap_usd)} and start
+          </button>{' '}
+          <button className="secondary" onClick={() => setPaidConfirm(null)}>
+            Cancel
+          </button>
+        </div>
+      )}
       {overBudget && (
         <div className="confirm-box">
           <p>
             <b>This run will probably exceed today's call limit.</b> {overBudget.warnings?.join(' ')}
           </p>
-          <button onClick={() => submit(true)} disabled={busy}>
+          <button onClick={() => { setOverBudget(null); submit({ ...confirmed, over: true }); }} disabled={busy}>
             Start anyway (it will stop when the budget runs out)
           </button>{' '}
           <button className="secondary" onClick={() => setOverBudget(null)}>
@@ -235,7 +275,7 @@ export default function NewIdea({ configs, onCreated }) {
           </button>
         </div>
       )}
-      <button className="primary" disabled={busy || idea.trim().length < 10} onClick={() => submit(false)}>
+      <button className="primary" disabled={busy || idea.trim().length < 10} onClick={() => submit({ paid: false, over: false })}>
         {busy ? 'Starting...' : 'Convene the council'}
       </button>
     </div>

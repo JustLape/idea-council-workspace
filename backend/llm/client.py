@@ -87,6 +87,7 @@ class HTTPClient:
         self.providers = providers
         self.timeout_s = timeout_s
         self._clients: dict[str, httpx.AsyncClient] = {}
+        self.model_prices: dict[str, dict[str, tuple[float, float]]] = {}  # filled by list_models
 
     def _client(self, name: str) -> httpx.AsyncClient:
         if name not in self._clients:
@@ -210,6 +211,13 @@ class HTTPClient:
         resp.raise_for_status()
         data = resp.json()
         items = data.get("data", data) if isinstance(data, dict) else data
+        prices = self.model_prices.setdefault(provider, {})
+        for m in items:
+            p = m.get("pricing") if isinstance(m, dict) else None
+            try:
+                prices[m["id"]] = (float(p["prompt"]), float(p["completion"]))
+            except (TypeError, KeyError, ValueError):
+                pass
         return {
             m["id"]: list(m.get("supported_parameters") or [])
             for m in items if isinstance(m, dict) and "id" in m

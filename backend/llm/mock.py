@@ -81,6 +81,8 @@ class MockLLM:
                 raise LLMError("server", "mock 502", 502)
             if action == "auth":
                 raise LLMError("auth", "mock 401", 401)
+            if action == "timeout":
+                raise LLMError("timeout", "mock: no answer within 180s")
             if action == "truncated":
                 raise LLMError("truncated", "model returned no text (finish_reason=length)", 200)
             if action == "upstream_busy":

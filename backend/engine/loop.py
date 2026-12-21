@@ -100,10 +100,11 @@ class Runner:
         if evidence is not None:
             self.s.stop_evidence = evidence
         self.s.updated_at = utcnow()
-        self.s.calls_used = self.c.gw.session_calls
+        self.s.calls_used, self.s.cost_usd = self.c.gw.session_calls, round(self.c.gw.session_cost, 6)
         self.c.save()
         self.c.emit({"type": "state", "state": state, "stop_reason": self.s.stop_reason,
-                     "stop_evidence": self.s.stop_evidence, "calls_used": self.s.calls_used})
+                     "stop_evidence": self.s.stop_evidence, "calls_used": self.s.calls_used,
+                     "cost_usd": self.s.cost_usd})
 
     def budget_preflight(self) -> str | None:
         """Refuse to start a round the remaining budget cannot finish."""
@@ -143,7 +144,7 @@ class Runner:
                     self._set_state("budget", "call budget", problem)
                     return
                 await run_round(self.c, new_round(self.c))
-                self.s.calls_used = self.c.gw.session_calls
+                self.s.calls_used, self.s.cost_usd = self.c.gw.session_calls, round(self.c.gw.session_cost, 6)
                 done, why = check_exhausted(self.s, cfg.stop.quiet_rounds, cfg.stop.min_severity,
                                             cfg.budgets.max_evidence_attempts_per_point)
                 if done:

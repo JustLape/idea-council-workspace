@@ -206,3 +206,18 @@ async def test_everything_busy_waits_and_tries_again(make_ctx):
     assert waits == [20.0]
     assert c.session.idea_neutral  # framing succeeded after the wait
     assert c.gw.session_calls == 1
+
+
+async def test_timeout_moves_to_next_model_and_two_timeouts_cool_it_down(make_ctx):
+    from backend.engine.critique import run_framing
+
+    c = make_ctx(mock=MockLLM(fail_plan={("framing", "chairman", 0): ["timeout"]}))
+    await run_framing(c)
+    tried = [(r.requested_model, r.status) for r in c.gw.records]
+    assert tried[0][1] == "error" and tried[1][0] != tried[0][0]  # a billed, slow model is not retried
+    chair = c.cfg.chairman.model
+    assert ("openrouter", chair) not in c.gw._cool  # one timeout: still allowed
+    c.gw._timeouts[("openrouter", chair)] = 1
+    c.gw.client.fail_plan[("framing", "chairman", 0)] = ["timeout"]
+    await run_framing(c)
+    assert ("openrouter", chair) in c.gw._cool  # second timeout: skipped for a while

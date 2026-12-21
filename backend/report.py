@@ -80,7 +80,8 @@ def render_report(s: Session) -> str:
         out += [f"**Stop reason, with evidence:** {s.stop_evidence}", ""]
     out += [
         f"- Session `{s.id}` · config `{s.config_id}` · mode {s.mode} · {len(s.rounds)} round(s)",
-        f"- Model calls used: {s.calls_used} · failed calls/seats: {s.failures} · backup substitutions: {s.substitutions}",
+        f"- Model calls used: {s.calls_used} · failed calls/seats: {s.failures} · backup substitutions: {s.substitutions}"
+        f" · money spent: ${s.cost_usd:.4f}",
         f"- Created {s.created_at} · updated {s.updated_at}",
         "",
     ]

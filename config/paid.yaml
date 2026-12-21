@@ -1,0 +1,58 @@
+# Paid budget council: 7 seats from 7 model families + a chairman from an 8th family.
+# Cheap PAID models on OpenRouter: dedicated capacity, so no "busy upstream" refusals like the
+# shared :free endpoints (which refused most requests on 2026-12-21).
+#
+# Costs real money from your OpenRouter credits. Every run asks for confirmation, shows an
+# estimate first and stops at max_cost_per_session_usd below.
+# Prices checked live on 2026-12-21 (dollars per million tokens, prompt / completion);
+# model quality was not benchmarked here: choices are recent models by family, size and price.
+extends: council.yaml
+name: Paid budget council (8 families, ~$0.3-1 per run, capped)
+
+seat_overrides:
+  skeptic:            # Z.ai, $0.077 / $1.554
+    model: z-ai/glm-5.3
+    backup_model: deepseek/deepseek-v4.1-flash-1017
+    fallbacks: [mistralai/mistral-5-flash]
+  target_user:        # Google, $0.25 / $1.50
+    model: google/gemini-3.1-flash-lite
+    backup_model: mistralai/mistral-5-flash
+    fallbacks: [openai/gpt-6-luna]
+  engineer:           # DeepSeek, $0.098 / $0.294
+    model: deepseek/deepseek-v4.1-flash-1017
+    backup_model: z-ai/glm-5.3-flash
+    fallbacks: [mistralai/mistral-5-flash]
+  competitor_scout:   # OpenAI, $0.10 / $0.50
+    enabled: true
+    model: openai/gpt-6-luna-pro
+    backup_model: mistralai/mistral-5-flash
+    fallbacks: [deepseek/deepseek-v4.1-flash-1017]
+  business:           # Anthropic, $0.10 / $0.50
+    model: anthropic/claude-haiku-5.5
+    backup_model: deepseek/deepseek-v4.1-flash-1017
+    fallbacks: [openai/gpt-6-luna]
+  alternatives:       # Mistral, $0.084 / $0.24
+    enabled: true
+    model: mistralai/mistral-5-flash
+    backup_model: qwen/qwen4-35b-a3b
+    fallbacks: [z-ai/glm-5.3-flash]
+  steelman:           # NVIDIA, $0.30 / $1.20
+    model: nvidia/nemotron-3-ultra-550b-a55b
+    backup_model: minimax/minimax-m3.1-flash
+    fallbacks: [anthropic/claude-haiku-5.5]
+
+chairman:             # Qwen (a family no seat uses), $1.425 / $4.275 - the strongest model here
+  model: qwen/qwen4-max
+  backup_model: nvidia/nemotron-3-ultra-550b-a55b
+  fallbacks: [anthropic/claude-haiku-5.5]
+
+researcher:           # MiniMax (a family no seat uses), $0.30 / $1.20
+  model: minimax/minimax-m3
+  backup_model: deepseek/deepseek-v4.1-flash-1017
+  fallbacks: [openai/gpt-6-luna-pro]
+
+budgets:
+  max_rounds: 6
+  max_calls_per_session: 140
+  max_cost_per_session_usd: 1.00   # hard stop; raise it only if you want longer runs
+  upstream_patience_s: [10, 30]
