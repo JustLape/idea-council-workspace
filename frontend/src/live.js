@@ -30,6 +30,8 @@ export function liveReducer(live, ev) {
     }
   } else if (ev.type === 'substitution') {
     next.messages = [...live.messages, { level: 'warn', text: `⇄ backup model ${shortModel(ev.used)} answered instead of ${shortModel(ev.requested)}` }];
+  } else if (ev.type === 'skip') {
+    next.messages = [...live.messages, { level: 'warn', text: `⇥ skipped ${shortModel(ev.model)} for now (${ev.reason})` }];
   } else if (ev.type === 'warning') {
     next.messages = [...live.messages, { level: 'warn', text: `⚠ ${ev.message}` }];
   } else if (ev.type === 'progress') {

@@ -54,6 +54,8 @@ def format_event(ev: dict) -> str | None:
     if t == "call" and ev["record"]["status"] in ("error", "invalid_json"):
         r = ev["record"]
         return f"  call error: {r.get('seat') or r.get('stage')} {r.get('requested_model')} attempt {r.get('attempt')}: {r.get('error')}"
+    if t == "skip":
+        return f"  skipping {ev.get('model')} for now ({ev.get('reason')})"
     if t == "warning":
         return f"  WARNING: {ev.get('message')}"
     if t == "progress":
@@ -178,7 +180,8 @@ async def run(args: argparse.Namespace) -> int:
 
     out_dir = Path(args.out) if args.out else REPORTS
     out_dir.mkdir(parents=True, exist_ok=True)
-    path = out_dir / f"{dt.date.today().isoformat()}-{slugify(s.title)}{'-demo' if s.mock else ''}.md"
+    name = s.title if s.title and s.title != "New idea" else " ".join(s.idea_original.split()[:6])
+    path = out_dir / f"{dt.date.today().isoformat()}-{slugify(name)}{'-demo' if s.mock else ''}.md"
     path.write_text(render_report(s), encoding="utf-8")
     _out(f"\nResult: {s.state} - {s.stop_evidence or s.error or s.stop_reason}")
     _out(f"Calls: {s.calls_used} · failures: {s.failures} · substitutions: {s.substitutions}")

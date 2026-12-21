@@ -35,6 +35,7 @@ seats:
     name: Skeptic
     model: z-ai/glm-5.3:free
     backup_model: nvidia/nemotron-3.5-super-vl:free
+    fallbacks: [prime-intellect/intellect-4:free]
     temperature: 0.4
     role_prompt: >
       You are the Skeptic. Find the concrete reasons this idea fails. Do not soften
@@ -46,6 +47,7 @@ seats:
     name: Target user
     model: google/gemma-4-31b-it:free
     backup_model: nvidia/nemotron-3.5-super-vl:free
+    fallbacks: [google/gemma-4-26b-a4b-it:free]
     temperature: 0.7
     role_prompt: >
       You are a realistic member of the target user group. Speak from that person's
@@ -57,6 +59,7 @@ seats:
     name: Engineer
     model: recursive/flint-v1.1:free       # coding-focused, smallest seat (2.5B active)
     backup_model: nvidia/nemotron-3.5-super-vl:free
+    fallbacks: [google/gemma-4-26b-a4b-it:free]
     temperature: 0.3
     role_prompt: >
       You are a senior engineer advising one student developer. Identify the hardest
@@ -80,6 +83,7 @@ seats:
     name: Business / economics
     model: prime-intellect/intellect-4:free
     backup_model: nvidia/nemotron-3.5-super-vl:free
+    fallbacks: [z-ai/glm-5.3:free]
     temperature: 0.3
     role_prompt: >
       You analyse costs, pricing, unit economics, distribution and competition. Always
@@ -105,6 +109,7 @@ seats:
     name: Steelman
     model: nvidia/nemotron-3-ultra-550b-a55b:free
     backup_model: z-ai/glm-5.3:free
+    fallbacks: [nvidia/nemotron-3.5-super-vl:free]
     temperature: 0.5
     role_prompt: >
       You are the Steelman: make the strongest HONEST case FOR the idea, using real
@@ -114,15 +119,19 @@ seats:
       different product form, user or a one-week manual version) if it beats the idea.
 
 # The chairman frames the idea (round 0) and writes the synthesis each round.
+# Free endpoints are shared and sometimes busy or down, so the chairman and researcher get a
+# longer fallback chain (tried in order; a model that just failed upstream is skipped a while).
 chairman:
   model: nvidia/nemotron-3-ultra-550b-a55b:free
   backup_model: z-ai/glm-5.3:free
+  fallbacks: [prime-intellect/intellect-4:free, nvidia/nemotron-3.5-super-vl:free, google/gemma-4-31b-it:free]
   temperature: 0.3
 
 # The researcher judges challenged points (evidence pass) and checks novelty.
 researcher:
   model: z-ai/glm-5.3:free
-  backup_model: nvidia/nemotron-3-ultra-550b-a55b:free
+  backup_model: prime-intellect/intellect-4:free
+  fallbacks: [nvidia/nemotron-3.5-super-vl:free, nvidia/nemotron-3-ultra-550b-a55b:free, google/gemma-4-31b-it:free]
   temperature: 0.2
 
 budgets:

@@ -23,7 +23,7 @@ from pydantic import BaseModel
 from ..council_config import CouncilConfig, ModelRole
 from .limits import BudgetExceeded, Sleep, TokenBucket, UsageTracker, utc_day
 from .structured import parse_structured, repair_prompt
-from .types import PROVIDER_WIDE, CallRecord, JsonMode, LLMClient, LLMError, LLMRequest
+from .types import MODEL_COOLDOWN_S, PROVIDER_WIDE, CallRecord, JsonMode, LLMClient, LLMError, LLMRequest
 
 log = logging.getLogger("idea_council.calls")
 T = TypeVar("T", bound=BaseModel)
@@ -100,6 +100,9 @@ class Gateway:
         }
         self.caps: dict[str, dict[str, list[str]]] = {}
         self._mode_override: dict[tuple[str, str], JsonMode] = {}
+        self._clock = clock
+        self._cool: dict[tuple[str, str], float] = {}  # (provider, model) -> skip until
+        self._cool_reason: dict[tuple[str, str], str] = {}
         self.records: list[CallRecord] = []
 
     # ------------------------------------------------------------------ capabilities
@@ -122,7 +125,7 @@ class Gateway:
     def missing_models(self) -> list[str]:
         out = []
         for role_id, role in self.cfg.roles().items():
-            for model, prov in [(role.model, role.provider), *( [role.backup()] if role.backup() else [])]:
+            for model, prov, _ in role.chain():
                 if prov in self.caps and model not in self.caps[prov] and not model.startswith("auto"):
                     out.append(f"{role_id}: '{model}' is not offered by provider '{prov}'")
         return out
@@ -192,11 +195,14 @@ class Gateway:
         web_search: dict[str, Any] | None = None,
     ) -> CallResult:
         """Call a role's model (then its backup). With out_cls, returns a validated object."""
-        candidates: list[tuple[str, str, bool]] = [(role.model, role.provider, False)]
-        if role.backup():
-            bm, bp = role.backup()  # type: ignore[misc]
-            if (bm, bp) != (role.model, role.provider):
-                candidates.append((bm, bp, True))
+        candidates = role.chain()
+        now = self._clock()
+        cooling = [c for c in candidates if self._cool.get((c[1], c[0]), 0) > now]
+        if cooling and len(cooling) < len(candidates):
+            for model, provider, _ in cooling:
+                self.on_event({"type": "skip", "model": model, "provider": provider, **ctx,
+                               "reason": self._cool_reason.get((provider, model), "recent upstream failure")})
+            candidates = [c for c in candidates if c not in cooling]
         result = CallResult(ok=False, requested_model=role.model, provider=role.provider)
         provider_dead: set[str] = set()
         last_err: LLMError | None = None
@@ -246,6 +252,9 @@ class Gateway:
                         continue
                     if e.kind in PROVIDER_WIDE:
                         provider_dead.add(provider)
+                    if e.kind in MODEL_COOLDOWN_S:
+                        self._cool[(provider, model)] = self._clock() + MODEL_COOLDOWN_S[e.kind]
+                        self._cool_reason[(provider, model)] = f"{e.kind}: {str(e)[:120]}"
                     break
 
                 rec.answered_model = resp.answered_model or model

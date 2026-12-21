@@ -54,11 +54,11 @@ def _point(idx: int, rephrase: int = 0, severity: str | None = None) -> dict:
 
 
 class MockLLM:
-    def __init__(self, fail_plan: dict | None = None, fail_models: set[str] | None = None):
+    def __init__(self, fail_plan: dict | None = None, fail_models: set[str] | dict[str, str] | None = None):
         """fail_plan: {(stage, seat, round): ["rate_limit" | "server" | "garbage" | "auth" | "quota", ...]}
-        consumed one entry per attempt. fail_models: models that always return a server error."""
+        consumed one entry per attempt. fail_models: models that always fail (a set = server error; a dict maps model -> error kind)."""
         self.fail_plan = {k: list(v) for k, v in (fail_plan or {}).items()}
-        self.fail_models = set(fail_models or ())
+        self.fail_models = dict(fail_models) if isinstance(fail_models, dict) else set(fail_models or ())
         self.requests: list[LLMRequest] = []
 
     async def complete(self, req: LLMRequest) -> LLMResponse:
@@ -66,6 +66,11 @@ class MockLLM:
         m = req.meta
         stage, seat, rnd = m.get("stage", ""), m.get("seat", ""), m.get("round", 0)
         if req.model in self.fail_models:
+            kind = self.fail_models[req.model] if isinstance(self.fail_models, dict) else "server"
+            if kind == "unavailable":
+                raise LLMError("unavailable", f"mock 400: {req.model} DEGRADED function cannot be invoked", 400)
+            if kind == "upstream_busy":
+                raise LLMError("upstream_busy", f"mock 429: {req.model} temporarily rate-limited upstream", 429)
             raise LLMError("server", f"mock: {req.model} is down", 503)
         plan = self.fail_plan.get((stage, seat, rnd))
         if plan:
@@ -76,6 +81,10 @@ class MockLLM:
                 raise LLMError("server", "mock 502", 502)
             if action == "auth":
                 raise LLMError("auth", "mock 401", 401)
+            if action == "upstream_busy":
+                raise LLMError("upstream_busy", "mock 429: temporarily rate-limited upstream", 429)
+            if action == "unavailable":
+                raise LLMError("unavailable", "mock 400: DEGRADED function cannot be invoked", 400)
             if action == "quota":
                 raise LLMError("quota", "mock 429: free-models-per-day limit", 429)
             if action == "garbage":

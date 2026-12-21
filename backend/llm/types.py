@@ -17,6 +17,9 @@ ErrorKind = Literal[
 
 RETRYABLE: set[str] = {"rate_limit", "server", "timeout", "network", "empty", "truncated"}
 # Errors where the same provider will refuse a backup model too.
+# Model-specific trouble upstream (free endpoints are shared): skip to the next model at once
+# and avoid this model for a while, instead of retrying it and burning quota.
+MODEL_COOLDOWN_S: dict[str, float] = {"upstream_busy": 120, "unavailable": 900}
 PROVIDER_WIDE: set[str] = {"auth", "payment", "forbidden", "quota"}  # quota = provider's daily allowance used up
 
 

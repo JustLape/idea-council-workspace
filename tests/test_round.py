@@ -62,7 +62,7 @@ async def test_garbage_json_triggers_one_repair_call(make_ctx):
 async def test_failed_seat_is_visible_and_round_continues(make_ctx):
     c = make_ctx()
     seat = c.cfg.seat("target_user")
-    mock = MockLLM(fail_models={seat.model, seat.backup_model})
+    mock = MockLLM(fail_models={m for m, _, _ in seat.chain()})  # every model it may use
     c = make_ctx(mock=mock)
     await run_framing(c)
     rnd = await run_round(c, new_round(c))

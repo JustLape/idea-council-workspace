@@ -133,3 +133,30 @@ async def test_quota_exhaustion_stops_session_as_budget(make_ctx):
     assert s.state == "budget" and "quota" in s.stop_evidence
     quota_calls = [r for r in c.gw.records if r.error_kind == "quota"]
     assert len(quota_calls) == 1  # not retried, backup on the same provider skipped
+
+
+async def test_degraded_and_busy_models_fall_through_and_cool_down(make_ctx):
+    """2026-12-21 real failure: chairman's model DEGRADED (400) and its backup busy upstream (429)."""
+    from backend.engine.loop import Runner
+
+    ultra = "nvidia/nemotron-3-ultra-550b-a55b:free"
+    glm = "z-ai/glm-5.3:free"
+    c = make_ctx(mock=MockLLM(fail_models={ultra: "unavailable", glm: "upstream_busy"}))
+    events = []
+    c.gw.on_event = events.append
+    await Runner(c).run()
+    s = c.session
+    assert s.state == "exhausted", s.stop_evidence or s.error
+    tried = [r.requested_model for r in c.gw.records]
+    # each broken model is tried once, then skipped while it cools down - no retries burning quota
+    assert tried.count(ultra) == 1 and tried.count(glm) == 1
+    assert any(e["type"] == "skip" for e in events)
+    assert s.substitutions > 0  # visible in the UI and the report
+
+
+def test_upstream_errors_are_classified():
+    from backend.llm.client import classify_status
+
+    assert classify_status(429, "z-ai/glm-5.3:free is temporarily rate-limited upstream") == "upstream_busy"
+    assert classify_status(400, "Function id 'x': DEGRADED function cannot be invoked") == "unavailable"
+    assert classify_status(400, "invalid messages") == "bad_request"

@@ -78,6 +78,7 @@ class ModelRole(BaseModel):
     provider: str = "openrouter"
     backup_model: str | None = None
     backup_provider: str | None = None
+    fallbacks: list[str] = Field(default_factory=list)  # tried after the backup, on the backup's provider
     temperature: float = Field(0.5, ge=0.0, le=2.0)
     max_tokens: int = Field(4096, ge=256)
     family: str | None = None  # override automatic family detection
@@ -90,6 +91,15 @@ class ModelRole(BaseModel):
         if not self.backup_model:
             return None
         return self.backup_model, self.backup_provider or self.provider
+
+    def chain(self) -> list[tuple[str, str, bool]]:
+        """(model, provider, is_backup) in the order they are tried, without repeats."""
+        out = [(self.model, self.provider, False)]
+        prov = self.backup_provider or self.provider
+        for m in ([self.backup_model] if self.backup_model else []) + list(self.fallbacks):
+            if (m, prov) not in [(a, b) for a, b, _ in out]:
+                out.append((m, prov, True))
+        return out
 
 
 class Seat(ModelRole):
