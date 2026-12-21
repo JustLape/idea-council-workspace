@@ -118,6 +118,7 @@ uv run python -m backend.audition --config paid --session <session-id> --allow-p
 - Judges never rank answers from their own model family. If there are fewer families than seats, a family gets at most its fair share of seats.
 - `--reuse data/auditions/<file>.json` keeps the successful answers of an earlier audition (no new calls for them), asks only the missing models, and judges everything again.
 - One idea and one answer per model is a small sample: trust clear gaps, not small ones.
+- **First audition (2026-12-21, `paid` models, pull-up bar idea, $1.32 in all; judging was $0.87 of it).** Qwen4 Max scored best in most seats; the cheap MiniMax M3.1 Flash and Qwen4 35B were close behind; Gemini 3.1 Flash-Lite and GLM-5.3 Flash were weakest. With one family per seat the result is `config/audited.yaml`: skeptic GLM-5.3, target user Qwen4 Max, engineer GPT-6 Luna Pro, competitor scout Mistral 5 Flash, business DeepSeek V4.1 Flash, alternatives Claude Haiku 5.5, steelman MiniMax M3.1 Flash; chairman and researcher unchanged. About $0.56 per run to exhaustion, $1 cap.
 
 ### More families for free: FreeLLMAPI (optional)
 

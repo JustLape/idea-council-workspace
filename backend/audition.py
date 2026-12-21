@@ -37,6 +37,7 @@ from .llm.mock import MockLLM
 from .manager import Manager
 
 ROOT = Path(__file__).resolve().parent.parent
+JUDGE_TOKENS_PER_ANSWER = 1_200  # per answer a judge reads (2026-12-21: ~12k prompt tokens for ~11 answers)
 
 
 def _out(msg: str) -> None:
@@ -90,10 +91,13 @@ async def estimate_cost(m: Manager, cfg: CouncilConfig, p: dict[str, Any], pool:
         return 0.0
     prices = await m.model_prices(cfg)
     total = 0.0
+    # A judge reads every answer at once: its prompt grows with the number of candidates.
+    judge_prompt = 3_000 + JUDGE_TOKENS_PER_ANSWER * len(p["models"])
     for models in p["to_call"].values():
-        for model in [*models, *p["judges"]]:
+        for model, prompt_tokens in [*((m_, TYPICAL_PROMPT_TOKENS) for m_ in models),
+                                     *((j, judge_prompt) for j in p["judges"])]:
             c = call_cost(price_of(prices, pool.get(model, "openrouter"), model),
-                          TYPICAL_PROMPT_TOKENS, TYPICAL_COMPLETION_TOKENS)
+                          prompt_tokens, TYPICAL_COMPLETION_TOKENS)
             if c is None:
                 return None
             total += c
