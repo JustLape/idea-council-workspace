@@ -70,3 +70,21 @@ async def test_failed_seat_is_visible_and_round_continues(make_ctx):
     assert "server" in rnd.critiques["target_user"].error
     assert any(e["type"] == "role_failed" for e in c.events)
     assert rnd.status == "complete"
+
+
+async def test_chairman_cannot_overrule_evidence_status(make_ctx):
+    from backend.engine.schemas import SynthesisOut, TopRisk
+    from backend.engine.synthesis import apply_synthesis
+    from backend.engine.critique import run_critique
+
+    c = make_ctx()
+    await run_framing(c)
+    rnd = new_round(c)
+    await run_critique(c, rnd)
+    pid = next(iter(c.session.points))
+    c.session.points[pid].status = "refuted"
+    out = SynthesisOut(verdict="pivot", confidence=0.5, verdict_rationale="x", strongest_case="y",
+                       revised_proposal="z", top_risks=[TopRisk(label=pid, risk="r", status="confirmed")])
+    apply_synthesis(c, rnd, out)
+    assert rnd.synthesis.top_risks[0].status == "refuted"
+    assert any("kept the evidence-pass ruling" in n for n in rnd.notes)

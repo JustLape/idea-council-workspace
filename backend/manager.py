@@ -110,9 +110,22 @@ class Manager:
         today = self.usage.today()
         out: dict[str, Any] = {"today": today, "providers": {}, "daily_limit": cfg.budgets.max_calls_per_day,
                                "running": list(self.tasks)}
+        # Show the strictest limit any config sets for a provider (e.g. lean's 50/day free tier),
+        # and "enabled" if any config uses it.
+        limits: dict[str, int] = {}
+        enabled: dict[str, bool] = {}
+        for cid in list_configs():
+            try:
+                c = load_config(cid)
+            except Exception:  # noqa: BLE001 - a broken config is reported by /api/configs
+                continue
+            for name, p in c.providers.items():
+                limits[name] = min(limits.get(name, p.max_calls_per_day), p.max_calls_per_day)
+                enabled[name] = enabled.get(name, False) or p.enabled
         for name, p in cfg.providers.items():
-            out["providers"][name] = {"used": today["providers"].get(name, 0), "limit": p.max_calls_per_day,
-                                      "enabled": p.enabled, "key_present": p.api_key() is not None}
+            out["providers"][name] = {"used": today["providers"].get(name, 0),
+                                      "limit": limits.get(name, p.max_calls_per_day),
+                                      "enabled": enabled.get(name, p.enabled), "key_present": p.api_key() is not None}
         if self._key_cache and time.time() - self._key_cache[0] < 60:
             out["openrouter_key"] = self._key_cache[1]
         elif cfg.providers.get("openrouter") and cfg.providers["openrouter"].api_key():
@@ -125,6 +138,9 @@ class Manager:
                 await client.aclose()
             self._key_cache = (time.time(), status or {})
             out["openrouter_key"] = status
+        free = (out.get("openrouter_key") or {}).get("free_model_daily_requests") or {}
+        if isinstance(free.get("limit"), int) and "openrouter" in out["providers"]:
+            out["providers"]["openrouter"]["limit"] = free["limit"]  # OpenRouter's own number wins
         return out
 
     # ------------------------------------------------------------------ sessions

@@ -76,3 +76,19 @@
   color: #999;
   font-size: 12px;
 }
+
+/* Idea Council additions */
+.usage { padding: 10px 16px; border-bottom: 1px solid #e0e0e0; font-size: 12px; }
+.usage-title { font-weight: 600; margin-bottom: 4px; color: #555; }
+.meter { margin: 4px 0; }
+.meter-label { font-size: 11px; color: #555; }
+.meter-bar { height: 6px; background: #e5e5e5; border-radius: 3px; overflow: hidden; }
+.meter-bar > div { height: 100%; background: #4a90e2; }
+.meter-bar > div.hot { background: #dc2626; }
+.err-text { color: #b91c1c; }
+.conversation-meta { display: flex; align-items: center; gap: 4px; }
+.dot { width: 7px; height: 7px; border-radius: 50%; background: #aaa; display: inline-block; }
+.dot.state-running { background: #4a90e2; }
+.dot.state-exhausted { background: #1e7e34; }
+.dot.state-awaiting_input { background: #e0a800; }
+.dot.state-error, .dot.state-budget { background: #c62828; }

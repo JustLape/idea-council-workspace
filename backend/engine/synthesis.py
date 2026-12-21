@@ -75,14 +75,24 @@ async def run_synthesis(c: Ctx, rnd: RoundRecord) -> bool:
 
 def apply_synthesis(c: Ctx, rnd: RoundRecord, out: SynthesisOut) -> None:
     s = c.session
+    # The researcher's ruling is the record: the chairman may not relabel a point's status.
+    for risk in out.top_risks:
+        pt = s.points.get((risk.label or "").strip())
+        if pt is not None and pt.status != risk.status:
+            if risk.status != "open":
+                rnd.notes.append(f"Chairman called {pt.id} '{risk.status}'; kept the evidence-pass ruling '{pt.status}'.")
+            risk.status = pt.status
     rnd.synthesis = out
     for upd in out.ledger_updates:
         item = s.ledger.get(upd.id)
         if item is None or item.kind == "user_fact":  # user facts are never overridden by models
             continue
-        if item.status != upd.status or upd.note:
-            item.history.append(f"r{rnd.number}: {item.status} -> {upd.status} {upd.note}".strip())
-            item.status, item.note = upd.status, upd.note or item.note
+        note = (upd.note or "").strip()
+        if item.status == upd.status and (not note or note == item.note):
+            continue  # nothing changed: keep the history readable
+        change = f"{item.status} -> {upd.status}" if item.status != upd.status else f"{item.status} (note updated)"
+        item.history.append(f"r{rnd.number}: {change}" + (f": {note}" if note else ""))
+        item.status, item.note = upd.status, note or item.note
     existing = {i.text.strip().lower() for i in s.ledger.items}
     for text in out.new_assumptions[:6]:
         if text.strip() and text.strip().lower() not in existing:
