@@ -113,6 +113,17 @@ function NoveltyTab({ rnd, session }) {
   );
 }
 
+/** What the second model said the reason of a flaw stands on. Only a plan or a rule can confirm it. */
+const STANDS_ON = {
+  plan: "rests on the plan's own words or numbers",
+  rule: 'rests on a law, a licence or documentation',
+  left_out: 'the plan only leaves this out, so it can be added',
+  people_or_world: 'rests on a guess about people or the world, so somebody has to check it',
+};
+
+const standsOn = (j) => (j.stands_on === 'rule' && !j.sources?.some((s) => s.verified)
+  ? `${STANDS_ON.rule} that nobody has looked up. To check it: ${j.check}` : STANDS_ON[j.stands_on]);
+
 function EvidenceTab({ rnd, session, names }) {
   if (!rnd.challenges.length) return <p className="muted">{rnd.notes.find((n) => n.startsWith('Evidence')) || 'No points needed the evidence pass.'}</p>;
   const judg = Object.fromEntries(rnd.judgments.map((j) => [j.point_id, j]));
@@ -136,7 +147,10 @@ function EvidenceTab({ rnd, session, names }) {
                 </td>
                 <td>{j ? <Badge kind={`status-${j.verdict}`}>{rulingLabel(j)}</Badge> : <span className="muted">no verdict</span>}</td>
                 <td className="small">
-                  {j?.verdict === 'confirmed' && j.if_built_as_written && <div><b>What fails:</b> {j.if_built_as_written}</div>}
+                  {(j?.verdict === 'confirmed' || j?.stands_on) && j.if_built_as_written && (
+                    <div><b>{j.verdict === 'confirmed' ? 'What fails:' : 'Said to fail:'}</b> {j.if_built_as_written}</div>
+                  )}
+                  {j?.stands_on && <div><b>Second look:</b> {standsOn(j)}</div>}
                   {j ? `${j.rationale} ${j.evidence}`.trim() : ''}{j && j.evidence_type && <div className="muted">({j.evidence_type})</div>}
                 </td>
                 <td className="small">

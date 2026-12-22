@@ -20,8 +20,8 @@ On Windows, uv is in `%USERPROFILE%\.local\bin` if it is not on PATH.
 
    It prints the calls per round, the calls needed to reach "exhausted", and the calls left today.
 3. Pick a config:
-   - `lean` (4 seats, ~43 calls to exhaust) on OpenRouter's free tier (50 calls/day);
-   - `council` (5 seats, ~52 calls) once the user has 1000 calls/day;
+   - `lean` (4 seats, ~46 calls to exhaust) on OpenRouter's free tier (50 calls/day);
+   - `council` (5 seats, ~55 calls) once the user has 1000 calls/day;
    - `mixed` only when FreeLLMAPI is running on localhost:3001;
    - `audited` and `paid` cost real money ($1 cap): only after the user agreed to that amount, with `--allow-paid`.
 
@@ -52,7 +52,9 @@ Read the whole Markdown report. Summarise for the user:
   off: say it was NOT exhausted and how many calls a resume would need.
 - **Verdict on the user's idea** (kill / pivot / pursue) and its confidence. Give this one first. The verdict on the
   council's version is about the council's rewrite: name it as that, never as a verdict on the idea.
-- **Top risks.** Confirmed ones come first. Each says which version it was judged on; a later one may already answer it.
+- **Top risks.** Confirmed ones come first. "Confirmed" is what the models agreed on, not proof: give the reason with it. Each says which version it was judged on; a later one may already answer it.
+- **"First ruled a flaw, but …"** marks a point that a second model took back: a guess somebody has to check, or a
+  missing detail. Never present it as a confirmed risk.
 - **Suggestions and missing details** are not flaws. Mention the useful ones, apart from the risks.
 - **Other directions** (another product, user or business), if any. The council did not follow them. The user decides.
 - What was **refuted**: objections that turned out not to hold.

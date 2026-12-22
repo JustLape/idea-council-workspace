@@ -113,6 +113,15 @@ def test_every_finding_has_a_ruling_and_is_explained():
     assert example == sorted(example) and schema == sorted(schema)
 
 
+@pytest.mark.parametrize("kind", ["alternative", "opportunity"])
+def test_another_way_is_never_a_flaw(kind):
+    def got(finding):
+        return ruling(Judgment(label="Y01", finding=finding, if_built_as_written="The map is empty."), kind)
+
+    assert [got(f) for f in ("flaw", "false", "undecided", "suggestion")] == ["suggestion", "refuted", "unresolved", "suggestion"]
+    assert ruling(Judgment(label="Y01", finding="flaw", if_built_as_written="Nothing."), kind) is None
+
+
 def test_findings_are_parsed_leniently_but_never_guessed():
     def got(finding, fails="The map is empty."):
         return ruling(Judgment(label="Y01", finding=finding, if_built_as_written=fails))

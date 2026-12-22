@@ -60,7 +60,7 @@ LATE_ROUND = ("This is a late round and the proposal is already detailed. Raise 
 VERDICTS = ("pursue = worth building as written, with normal fixes along the way; pivot = worth it only after "
             "changing what is built, for whom, or from which data; kill = not worth building even then")
 
-SCOPE_RULE = """SCOPE: the revised proposal must still be THE AUTHOR'S IDEA (v1): the same main thing, for the same people, for the same goal. You may make it smaller, simpler, cheaper or safer: fewer features, one place first, a web page instead of an app, other data, a manual first version, adverts or sponsors on the same product. You may not turn it into another product, a service for other users, or a business built around other customers, even if that looks better, unless the author's own input asks for it. Put such a direction into other_directions instead: what, for whom, and why it may be better. The author decides about it. An independent check compares the revised proposal with the author's idea and drops it if it became something else."""
+SCOPE_RULE = """SCOPE: the revised proposal must still be THE AUTHOR'S IDEA (v1): the same main thing, for the same people, for the same goal. You may make it smaller, simpler, cheaper or safer: fewer features, one place first, a web page instead of an app, other data, a manual first version, adverts or sponsors on the same product. You may not turn it into another product, a service for other users, or a business built around other customers, nor add one beside it as a second track, even if that looks better, unless the author's own input asks for it. Put such a direction into other_directions instead: what, for whom, and why it may be better. The author decides about it. An independent check compares the revised proposal with the author's idea and drops it if it became something else."""
 
 SCOPE_KINDS = """scope: is the revision still the author's idea?
 - same_idea: the same main thing for the same people. It stays the same idea when it is smaller, simpler, cheaper or safer: fewer features, one place first, a web page instead of an app, other data, a manual first version, or another way to earn, such as adverts or sponsors on a product for the same people.
@@ -114,6 +114,33 @@ JUDGMENT_EXAMPLE = """{
       "sources": [{"url": "https://...", "quote": "short quote"}],
       "what_would_settle_it": "the evidence or experiment that would settle it",
       "settleable_by_desk_research": true
+    }
+  ]
+}"""
+
+SECOND_LOOK = """Somebody read a project plan and wrote down why it would fail. Below are only these reasons, one per label. You do not see the plan, and you do not have to say whether a reason is right. Say what each reason stands on.
+
+For each reason write, in this order:
+1. check: the quickest way to find out whether it is true, in one sentence. For example: put steps 3 and 5 of the plan next to each other; do the sum; read the licence; ask ten customers; count the shops in one town.
+2. stands_on, exactly one of:
+- "plan": things that the plan says contradict each other, or its own numbers, dates or steps do not add up.
+- "rule": a law, a licence, or the documentation of a technology or service settles it.
+- "left_out": the plan does not say, name or include something, and somebody could simply add it.
+- "people_or_world": it holds only if people do, want, know or pay something, or if things out there are as many, as good, as common or as expensive as the reason says.
+If a reason stands on more than one of these, take the one it cannot do without.
+
+Examples from another plan, renting out umbrellas from machines:
+- "The plan pays 200 for a machine and earns 0.05 per day with it, so it never pays off within the two years it is meant to stand.": plan.
+- "The payment service forbids storing card numbers, and the plan stores them.": rule.
+- "The plan has no process for broken machines.": left_out.
+- "Without an advertisement nobody notices the machines.": people_or_world."""
+
+SECOND_LOOK_EXAMPLE = """{
+  "reasons": [
+    {
+      "label": "Z01",
+      "check": "the quickest way to find out whether the reason is true",
+      "stands_on": "plan | rule | left_out | people_or_world"
     }
   ]
 }"""
@@ -395,12 +422,20 @@ def synthesis(s: Session, round_no: int, points_txt: str, evidence_txt: str,
             "infrastructure or settings to answer low or medium details. Collect those details at the end "
             "under 'Build notes' (at most 8 short lines). Items marked SUGGESTION or MISSING DETAIL are not "
             "flaws: missing details belong in the build notes, and a suggestion is worth taking only if it makes "
-            "the plan smaller, cheaper or clearly better for the same user. "
+            "the plan smaller, cheaper or clearly better for the same user. Only items marked CONFIRMED are confirmed. "
+            "UNRESOLVED or open ones are guesses until somebody checks them: never call them confirmed and do not rebuild "
+            "the plan around them. If much depends on one, let the plan check that fact early and cheaply. "
             f"\n{SCOPE_RULE}{again}{lock}\n"
             "7. Ask the author at most 5 questions that only they can answer.\n\n"
             f"Return JSON shaped like:\n{SYNTHESIS_EXAMPLE}"
         ),
     ]
+
+
+def second_look(reasons: list[tuple[str, str]]) -> list[dict]:
+    """Only the reasons: whoever answers must not know the objection, the plan or the ruling."""
+    listed = "\n".join(f"{label}: {reason}" for label, reason in reasons)
+    return [user_msg(f"{SECOND_LOOK}\n\nREASONS\n{listed}\n\nReturn JSON only, shaped like:\n{SECOND_LOOK_EXAMPLE}")]
 
 
 def scope(s: Session, revision: str) -> list[dict]:

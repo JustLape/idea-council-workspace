@@ -7,6 +7,7 @@ then says what concretely fails if the proposal is built as written, what shows 
 kind of finding that is. RULING turns the finding into the verdict. Asked for a verdict
 directly, a model confirmed 24 of 24 points, most because "the proposal does not mention" an idea
 of the critic. Such points are now "suggestion": kept and shown, but no reason to go on or to change the plan.
+Flaws get a second look by another model before they count as confirmed (second_look.py).
 
 A source counts as verified only if its URL was returned by a real web search in this
 call (OpenRouter url_citation annotations). Everything else is labelled unverified.
@@ -22,9 +23,11 @@ from .labels import assign_labels, normalize_label
 from .schemas import (
     SEVERITY_RANK, ChallengeOut, ChallengeRecord, Judgment, JudgmentRecord, JudgmentsOut, Point, RoundRecord, Source,
 )
+from .second_look import second_look, taken_back
 
 RULING = {"flaw": "confirmed", "missing_detail": "suggestion", "suggestion": "suggestion", "false": "refuted",
           "undecided": "unresolved"}
+OTHER_WAYS = ("alternative", "opportunity")  # points of these types name something else to do, not a flaw
 NO_FAILURE = re.compile(r"\W*(nothing|none|n/?a|no)?( (concretely |concrete )?(fails?|breaks?|goes wrong|failure))?\W*", re.I)
 
 IMPOSSIBLE = re.compile(
@@ -36,10 +39,14 @@ CHALLENGER_PREFERENCE = ["steelman", "engineer", "alternatives", "business", "ta
                          "competitor_scout", "skeptic"]
 
 
-def ruling(j: Judgment) -> str | None:
-    """The verdict for a finding. None = unusable: no known finding, or a flaw that does not say what fails."""
-    if j.finding == "flaw" and NO_FAILURE.fullmatch(j.if_built_as_written):
-        return None
+def ruling(j: Judgment, kind: str = "risk") -> str | None:
+    """The verdict for a finding on a point of this kind. None = unusable: no known finding, or a flaw that does not
+    say what fails."""
+    if j.finding == "flaw":
+        if NO_FAILURE.fullmatch(j.if_built_as_written):
+            return None
+        if kind in OTHER_WAYS:
+            return "suggestion"
     return RULING.get(j.finding or "")
 
 
@@ -58,10 +65,10 @@ def needs_evidence(p: Point, max_attempts: int) -> bool:
 
 
 def select_targets(c: Ctx, rnd: RoundRecord) -> tuple[list[Point], list[Point]]:
-    """(to challenge now, deferred because of the per-round cap). Risks go first: another way is rarely a flaw."""
+    """(to challenge now, deferred because of the per-round cap). Risks go first: another way is never a flaw."""
     max_attempts = c.cfg.budgets.max_evidence_attempts_per_point
     eligible = [p for p in c.session.points.values() if needs_evidence(p, max_attempts)]
-    eligible.sort(key=lambda p: (p.round != rnd.number, p.type in ("alternative", "opportunity"),
+    eligible.sort(key=lambda p: (p.round != rnd.number, p.type in OTHER_WAYS,
                                  -SEVERITY_RANK[p.severity], -(p.peer_score or 0), p.id))
     cap = c.cfg.budgets.max_challenges_per_round
     return eligible[:cap], eligible[cap:]
@@ -154,35 +161,46 @@ async def run_evidence(c: Ctx, rnd: RoundRecord) -> None:
         c.save()
         return
 
-    judged: set[str] = set()
+    judged: dict[str, JudgmentRecord] = {}
     for j in res.obj.judgments:
-        label = normalize_label(j.label, labels, prefix="Y")
-        if not label or labels[label] in judged:
-            continue
-        verdict = ruling(j)
-        if verdict is None:
-            continue
-        pid = labels[label]
-        judged.add(pid)
-        p = s.points[pid]
-        sources = verify_sources(j.sources, res.annotations)
-        rnd.judgments.append(JudgmentRecord(point_id=pid, verdict=verdict,
-                                            **{**j.model_dump(exclude={"sources"}), "sources": sources}))
-        p.status = verdict
-        p.judgment = j.rationale or j.evidence
-        if verdict == "confirmed":
-            p.judgment = f"{j.if_built_as_written} {p.judgment}".strip()
-        p.what_would_settle_it = j.what_would_settle_it
-        unresolved = verdict == "unresolved"
-        p.settleable_by_desk_research = unresolved and j.settleable_by_desk_research
-        p.needs_real_world_data = unresolved and not j.settleable_by_desk_research
-        p.sources.extend(src for src in sources if src.verified)
-        if unresolved and not p.cheapest_test and j.what_would_settle_it:
-            p.cheapest_test = j.what_would_settle_it
-        if unresolved and web is None:  # without web access a second look has nothing new to go on
-            p.evidence_attempts = max(p.evidence_attempts, c.cfg.budgets.max_evidence_attempts_per_point)
+        pid = labels.get(normalize_label(j.label, labels, prefix="Y") or "")
+        verdict = ruling(j, s.points[pid].type) if pid and pid not in judged else None
+        if verdict:
+            sources = verify_sources(j.sources, res.annotations)
+            judged[pid] = JudgmentRecord(point_id=pid, verdict=verdict,
+                                         **{**j.model_dump(exclude={"sources"}), "sources": sources})
+    try:
+        await second_look(c, rnd, [j for j in judged.values() if j.verdict == "confirmed"])
+    finally:  # a full budget or a stop during the second look must not lose the researcher's paid rulings
+        store_rulings(c, rnd, judged, web is not None)
     missing = [p.id for p in targets if p.id not in judged]
     if missing:
         rnd.notes.append(f"Researcher gave no usable ruling for {', '.join(missing)}; they stay open.")
     c.stage_event(rnd.number, "evidence", "done", judged=len(judged))
     c.save()
+
+
+def store_rulings(c: Ctx, rnd: RoundRecord, judged: dict[str, JudgmentRecord], web: bool) -> None:
+    """Keeps the rulings in the round and writes each one on its point."""
+    rnd.judgments.extend(judged.values())
+    for pid, j in judged.items():
+        p = c.session.points[pid]
+        p.status = j.verdict
+        p.judgment = j.rationale or j.evidence
+        if j.verdict == "confirmed":
+            p.judgment = f"{j.if_built_as_written} {p.judgment}".strip()
+            if j.stands_on == "rule" and not any(src.verified for src in j.sources):
+                p.judgment += f" It rests on a rule that nobody has looked up. To check it: {j.check}"
+        elif taken_back(j):
+            p.judgment = f"{taken_back(j)} The reason: {j.if_built_as_written} {p.judgment}".strip()
+        elif j.verdict == "suggestion" and j.finding == "flaw":
+            p.judgment = f"Another way, not a failure of the plan as written. {p.judgment}".strip()
+        p.what_would_settle_it = j.what_would_settle_it
+        unresolved = j.verdict == "unresolved"
+        p.settleable_by_desk_research = unresolved and j.settleable_by_desk_research
+        p.needs_real_world_data = unresolved and not j.settleable_by_desk_research
+        p.sources.extend(src for src in j.sources if src.verified)
+        if unresolved and not p.cheapest_test and j.what_would_settle_it:
+            p.cheapest_test = j.what_would_settle_it
+        if unresolved and not web:  # without web access another ruling has nothing new to go on
+            p.evidence_attempts = max(p.evidence_attempts, c.cfg.budgets.max_evidence_attempts_per_point)

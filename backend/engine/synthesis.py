@@ -16,6 +16,7 @@ from . import prompts
 from .context import Ctx
 from .schemas import SEVERITY_RANK, LedgerItem, Point, Proposal, RoundRecord, SynthesisOut
 from .scope import check_scope, direction_question, directions, drifted
+from .second_look import taken_back
 
 
 def _sentences(text: str) -> list[str]:
@@ -56,6 +57,7 @@ def build_inputs(c: Ctx, rnd: RoundRecord) -> tuple[str, str]:
         ev_lines.append(
             f"- {p.id} {kind.upper()}: {p.claim}\n  challenge: {p.challenge[:300] or '(none)'}\n"
             + (f"  what fails: {j.if_built_as_written[:300]}\n" if j.verdict == "confirmed" and j.if_built_as_written else "")
+            + (f"  second look: {taken_back(j)}\n" if taken_back(j) else "")
             + f"  researcher: {j.rationale[:400]}\n  settles it: {j.what_would_settle_it}"
             + (f"\n  sources: {srcs}" if srcs else "")
         )

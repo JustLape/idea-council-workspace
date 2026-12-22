@@ -332,13 +332,14 @@ def estimate_round_calls(cfg: CouncilConfig, first_round: bool) -> dict[str, Any
         "novelty_check": 1,
         "challenges": expected_challenges,
         "researcher": 1 if expected_challenges else 0,
+        "second_look": 1 if expected_challenges else 0,
         "synthesis": 1,
         "scope_check": 1,
     }
     expected = sum(parts.values())
-    no_evidence = expected - parts["challenges"] - parts["researcher"]
+    no_evidence = expected - parts["challenges"] - parts["researcher"] - parts["second_look"]
     minimum = no_evidence
-    max_base = no_evidence + cap + (1 if cap else 0)
+    max_base = no_evidence + cap + (2 if cap else 0)  # the ruling and the second look at it
     worst = max_base * 2 + math.ceil(max_base * 0.1) * (cfg.budgets.max_retries + 1)
     return {"breakdown": parts, "min": minimum, "expected": expected, "worst_case": worst}
 

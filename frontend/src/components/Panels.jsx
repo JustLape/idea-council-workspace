@@ -20,7 +20,7 @@ export function LiveStatus({ live, names, running }) {
           {seats.map(([key, st]) => (
             <span key={key} className={`seat-pill st-${st.status}`} title={st.error || st.model || ''}>
               {names[st.seat] || st.seat}
-              {st.stage?.startsWith('challenge') ? ' (challenge)' : st.stage === 'scope' ? ' (still your idea?)' : ''}: {st.status}
+              {st.stage?.startsWith('challenge') ? ' (challenge)' : { scope: ' (still your idea?)', second_look: ' (second look)' }[st.stage] || ''}: {st.status}
               {st.substituted ? ` ⇄ ${shortModel(st.model)}` : ''}
             </span>
           ))}

@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field, computed_field
 
 from ..llm.types import utcnow
 from .outputs import (  # noqa: F401 - re-exported: the engine imports every shape from here
-    SEVERITY_RANK, ChallengeOut, ChangeKind, CritiqueOut, DuplicateMark, EvidenceType, FramingOut, Judgment,
+    SEVERITY_RANK, ChallengeOut, ChangeKind, CritiqueOut, DuplicateMark, EvidenceType, FramingOut, Ground, GroundsOut, Judgment,
     JudgmentsOut, LedgerUpdate, NoveltyJudgment, NoveltyOut, PointDraft, PointType, RefutedObjection, ReviewOut,
     ScopeOut, Severity, Source, SynthesisOut, TopRisk, Verdict,
 )
@@ -104,6 +104,8 @@ class ChallengeRecord(BaseModel):
 class JudgmentRecord(Judgment):
     point_id: str
     verdict: Literal["confirmed", "refuted", "unresolved", "suggestion"]
+    stands_on: str = ""  # second look: what the reason of a flaw stands on; "" = not asked, or no usable answer
+    check: str = ""  # second look: the quickest way to find out whether the reason is true
 
 
 class NoveltyDecision(BaseModel):
@@ -131,6 +133,7 @@ class RoundRecord(BaseModel):
     challenges: list[ChallengeRecord] = Field(default_factory=list)
     judgments: list[JudgmentRecord] = Field(default_factory=list)
     researcher_call: dict[str, Any] | None = None
+    second_look_call: dict[str, Any] | None = None  # None = nothing was confirmed
     synthesis: SynthesisOut | None = None
     synthesis_call: dict[str, Any] | None = None
     scope: ScopeOut | None = None  # is this round's revision still the author's idea? None = not checked

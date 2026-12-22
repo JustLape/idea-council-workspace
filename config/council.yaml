@@ -9,7 +9,7 @@
 #
 # Cost: 0 money. Free-model quota on OpenRouter: 20 requests/min, and per day
 # 50 requests (less than $10 of credits ever bought) or 1000 (at least $10 bought).
-# One round of this council is ~18 calls; reaching "exhausted" takes >= 3 rounds (~52 calls),
+# One round of this council is ~19 calls; reaching "exhausted" takes >= 3 rounds (~55 calls),
 # so this config needs the 1000/day tier. On the 50/day tier use config/lean.yaml.
 
 name: Full council (5 families, OpenRouter free, needs 1000/day)

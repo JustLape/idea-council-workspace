@@ -49,6 +49,8 @@ async def test_a_smaller_version_of_the_idea_is_adopted(make_ctx):
     assert rnd.scope.scope == "same_idea" and rnd.scope_call["status"] == "ok"
     assert (c.session.current_proposal().version, c.session.proposals[-1].scope_note) == (2, "")
     assert not any("adopted" in n or "Nobody checked" in n for n in rnd.notes)
+    (asked,) = _prompts(c, "synthesis", 1)
+    assert "You may not turn it into another product" in asked and "nor add one beside it as a second track" in asked
 
 
 async def test_the_check_always_compares_with_the_authors_own_words(make_ctx):

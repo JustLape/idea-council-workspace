@@ -67,7 +67,9 @@ def _to_confidence(v: Any) -> float:
 def _parse_sources(v: Any) -> list[dict]:
     out = []
     for x in _to_list(v):
-        if isinstance(x, str) and x.startswith("http"):
+        if isinstance(x, Source):  # already parsed, e.g. when a ruling is stored
+            out.append(x.model_dump())
+        elif isinstance(x, str) and x.startswith("http"):
             out.append({"url": x})
         elif isinstance(x, dict) and x.get("url"):
             out.append({"url": str(x["url"]), "quote": str(x.get("quote", ""))[:300],
@@ -247,6 +249,23 @@ class Judgment(BaseModel):
 
 class JudgmentsOut(BaseModel):
     judgments: list[Judgment]
+
+
+class Ground(BaseModel):
+    label: str
+    check: str = ""  # asked first, so the label has to match it
+    stands_on: Literal["plan", "rule", "left_out", "people_or_world"] | None = None  # None = unusable
+
+    @field_validator("stands_on", mode="before")
+    @classmethod
+    def _g(cls, v):
+        s = re.sub(r"[^a-z]+", "_", str(v or "").lower()).strip("_")
+        s = {"people": "people_or_world", "world": "people_or_world", "people_world": "people_or_world"}.get(s, s)
+        return s if s in ("plan", "rule", "left_out", "people_or_world") else None
+
+
+class GroundsOut(BaseModel):
+    reasons: list[Ground]
 
 
 class TopRisk(BaseModel):

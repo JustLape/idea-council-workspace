@@ -131,8 +131,8 @@ def render_report(s: Session) -> str:
     types = Counter(p.type for p in accepted)
     out += [f"{len(accepted)} distinct points accepted: " + ", ".join(f"{n} {t}" for t, n in types.most_common()) + ".", ""]
 
-    out += ["## Top risks (confirmed first)", "", "Confirmed = the evidence pass found that something fails if that version is "
-            "built as written. A later version may already answer it.", ""]
+    out += ["## Top risks (confirmed first)", "", "Confirmed = in the judgment of the models, something fails if that version is "
+            "built as written. That is no proof, so read the reason. A later version may already answer it.", ""]
     risky = confirmed + [p for p in _sorted(accepted) if p.status in ("open", "unresolved")
                          and p.type in ("risk", "question") and SEVERITY_RANK[p.severity] >= 2]
     out += blocks(risky[:10]) or ["(none)"]

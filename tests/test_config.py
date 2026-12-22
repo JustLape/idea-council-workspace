@@ -7,6 +7,7 @@ from backend.council_config import (
     config_summary,
     diversity_warnings,
     estimate_round_calls,
+    estimate_session_calls,
     list_configs,
     load_config,
     model_family,
@@ -100,6 +101,14 @@ def test_round_estimate_breakdown():
     assert r1["breakdown"]["critique"] == 5 and r1["breakdown"]["peer_review"] == 5
     assert r1["expected"] == r2["expected"] + 1  # framing only in round 1
     assert r1["min"] <= r1["expected"] <= r1["worst_case"]
+
+
+@pytest.mark.parametrize("name", ["council", "mixed", "paid", "audited"])  # lean is made for 50 calls a day
+def test_the_call_limit_leaves_room_for_every_round(name):
+    cfg = load_config(name)
+    est = estimate_session_calls(cfg)
+    every_round = est["first_round"]["expected"] + est["later_round"]["expected"] * (est["max_rounds"] - 1)
+    assert every_round * 1.1 <= cfg.budgets.max_calls_per_session  # a tenth more for repairs and retries
 
 
 def test_summary_never_contains_key(monkeypatch):

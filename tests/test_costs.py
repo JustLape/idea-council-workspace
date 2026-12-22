@@ -1,6 +1,6 @@
 """Money: per-call cost, the per-session money cap, run estimates and paid-run confirmation."""
 
-from backend.costs import call_cost, estimate_run_cost, is_free_model, price_of, uses_paid_models
+from backend.costs import TYPICAL_COMPLETION_TOKENS, call_cost, estimate_run_cost, is_free_model, price_of, uses_paid_models
 from backend.council_config import estimate_session_calls, load_config
 from backend.engine.loop import Runner
 from backend.llm.mock import MockLLM
@@ -51,6 +51,15 @@ def test_free_models_cost_nothing_and_paid_estimate_is_positive():
     prices = {"openrouter": {r.model: (1e-7, 1e-6) for r in cfg.roles().values()}}
     est = estimate_run_cost(cfg, prices, estimate_session_calls(cfg))
     assert 0 < est["first_round_usd"] < est["to_exhaustion_usd"] and est["unknown_prices"] == []
+
+
+def test_every_expected_call_has_its_price():
+    cfg = load_config("paid")
+    calls = estimate_session_calls(cfg)
+    one_dollar_each = {"openrouter": {r.model: (0, 1 / TYPICAL_COMPLETION_TOKENS) for r in cfg.roles().values()}}
+    est = estimate_run_cost(cfg, one_dollar_each, calls)
+    assert est["first_round_usd"] == calls["first_round"]["expected"]
+    assert est["later_round_usd"] == calls["later_round"]["expected"]
 
 
 def test_paid_run_needs_explicit_confirmation(tmp_path, monkeypatch):

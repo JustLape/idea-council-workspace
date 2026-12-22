@@ -55,13 +55,16 @@ def _point(idx: int, rephrase: int = 0, severity: str | None = None) -> dict:
 
 class MockLLM:
     def __init__(self, fail_plan: dict | None = None, fail_models: set[str] | dict[str, str] | None = None,
-                 grades: dict[str, str | None] | None = None, drift: dict[int, str] | None = None):
+                 grades: dict[str, str | None] | None = None, drift: dict[int, str] | None = None,
+                 grounds: dict[str, str] | None = None):
         """fail_plan: {(stage, seat, round): ["rate_limit" | "server" | "garbage" | "auth" | "quota", ...]}
         consumed one entry per attempt. fail_models: models that always fail (a set = server error; a dict maps model -> error kind).
         grades: {text in the claim: severity the novelty judge gives it}; other points get "fatal", which never
         lowers the critic's severity. By default one point is graded down, so a demo shows it.
-        drift: {round: "different_user" | ...}: rounds in which the scope check drops the revision."""
+        drift: {round: "different_user" | ...}: rounds in which the scope check drops the revision.
+        grounds: {text in the reason: "people_or_world" | ...}: what the second look says a reason stands on, else "plan"."""
         self.drift = drift or {}
+        self.grounds = grounds or {}
         self.grades = {"Photo uploads": "medium"} if grades is None else grades
         self.fail_plan = {k: list(v) for k, v in (fail_plan or {}).items()}
         self.fail_models = dict(fail_models) if isinstance(fail_models, dict) else set(fail_models or ())
@@ -158,6 +161,10 @@ class MockLLM:
                  "evidence_type": "reasoning", "evidence": "Step 1 ... Step 2 ...",
                  "what_would_settle_it": "Interview 10 target users.", "settleable_by_desk_research": False}
                 for i, lb in enumerate(labels)]}
+        if stage == "second_look":
+            return {"reasons": [{"label": lb, "check": "Put the two steps of the plan next to each other.",
+                                 "stands_on": next((g for t, g in self.grounds.items() if t in why), "plan")}
+                                for lb, why in re.findall(r"^(Z\d+): (.*)$", text, re.M)]}
         if stage == "audition_judge":
             labels = sorted(set(re.findall(r"^\[(C\d+)\]$", text, re.M)), key=lambda x: _h(seat + x))
             return {"ranking": labels, "comments": [{"label": lb, "strength": "specific", "weakness": "no numbers"}
