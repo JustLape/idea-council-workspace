@@ -52,7 +52,7 @@ Read the whole Markdown report. Summarise for the user:
   off: say it was NOT exhausted and how many calls a resume would need.
 - **Verdict on the user's idea** (kill / pivot / pursue) and its confidence. Give this one first. The verdict on the
   council's version is about the council's rewrite: name it as that, never as a verdict on the idea.
-- **Top risks.** Confirmed ones come first. "Confirmed" is what the models agreed on, not proof: give the reason with it. Each says which version it was judged on; a later one may already answer it.
+- **Top risks.** Confirmed ones come first. "Confirmed" is what the models agreed on, not proof: in a test they also confirmed about 4 in 10 points that were not flaws. So check each one against the proposal yourself (does the plan say that, or is it a guess about people or the world?) and tell the user which ones hold and why. Each says which version it was judged on; a later one may already answer it.
 - **"First ruled a flaw, but …"** marks a point that a second model took back: a guess somebody has to check, or a
   missing detail. Never present it as a confirmed risk.
 - **Suggestions and missing details** are not flaws. Mention the useful ones, apart from the risks.
