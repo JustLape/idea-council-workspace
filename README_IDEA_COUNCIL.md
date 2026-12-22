@@ -32,8 +32,10 @@ macOS/Linux: `./start.sh`. Everything listens on 127.0.0.1 only.
 The next round critiques the revised proposal, with the full ledger and earlier points in view. They are trimmed when large; high and fatal points are always kept.
 
 **Stop rule.** The council stops as "exhausted" when both of these hold:
-- 2 rounds in a row produced no new point at or above the round's severity bar;
+- 2 rounds in a row were quiet. In rounds 1–3, quiet means no new point at or above the severity bar. From round 4 on, it means the evidence pass **confirmed** no point at or above the bar;
 - no high or fatal point is left that desk research could still settle.
+
+From round 4 on, new objections alone do not keep the council going, because critics never run out of them. "Confirmed" means true of the proposal **as written**, even if a fix exists: the chairman then has to put the fix in. (In the real runs of 2026-12-21 the researcher often ruled "refuted" when the objection was right but fixable, so rulings from those runs understate the problems.) A round whose serious points got no ruling (a failed call, for example) never counts as quiet. The pass tests at most 4 points per round, so serious points can be left over: the stop reason and the report name them as **not checked**. They may be right, so read them.
 
 The bar is **medium** in rounds 1–3 and **high** from round 4 on (`stop.late_min_severity`, `stop.late_from_round`; set `late_min_severity: null` to keep one bar). In those late rounds the critics are asked for plan-changing points only, and the plan is **locked**: the proposal changes only if the evidence pass confirmed a high or fatal point that round, or you added new input. Otherwise the previous version stays, even if the chairman rewrites it, and the round's notes say so. Every prompt defines the scale: *fatal* = drop or rebuild the idea; *high* = changes the verdict, goal, target user or core plan; *medium* = changes one significant part; *low* = a detail to settle while building. Why: on 2026-12-21 a paid run never ran dry. Rounds 4–6 still found 15–23 "new" medium or high points each, mostly implementation details, and the proposal grew into an over-built plan. A second run showed why the bar alone was not enough: told that only high points count, the critics graded 29 of 30 round-4 points high, and the chairman kept adding features for them to attack. Hence the independent grade and the lock. If the grader fails or skips a point, the critic's severity counts, so a failed call never makes a round look quiet. A lowered point shows both grades.
 
@@ -188,7 +190,7 @@ The Claude Code skill `.claude/skills/idea-council/SKILL.md` does the rest of th
 
 ## Tests
 
-`uv run pytest -q` runs 143 offline tests on a fake LLM and a fake clock. They cover:
+`uv run pytest -q` runs 149 offline tests on a fake LLM and a fake clock. They cover:
 - JSON repair;
 - labels for more than 26 items;
 - novelty dedup, independent severity grading and the late-round plan lock;

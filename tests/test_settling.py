@@ -40,13 +40,13 @@ def test_late_rounds_count_only_high_points_and_the_council_can_stop(make_ctx):
     r5 = _round_with(c, 5, ["medium"])
     assert (r4.min_severity, r4.new_medium_plus) == ("high", 0)
     assert r5.new_medium_plus == 0
-    done, why = check_exhausted(c.session, 2, "medium", 2)
+    done, why = check_exhausted(c.session, StopRule(), 2)
     assert done, why
     assert "rounds 4-5 produced 0 new points of severity >= high" in why
 
     r6 = _round_with(c, 6, ["high"])
     assert r6.new_medium_plus == 1
-    done, why = check_exhausted(c.session, 2, "medium", 2)
+    done, why = check_exhausted(c.session, StopRule(), 2)
     assert not done and "severity >= high" in why
 
 

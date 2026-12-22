@@ -53,6 +53,9 @@ export function PointCard({ point, seatName, showSeat = true }) {
           {VERIFY_LABEL[p.verification] || p.verification}
         </Badge>
         {p.novelty === 'duplicate' && <Badge kind="dup">duplicate of {p.duplicate_of}</Badge>}
+        {p.novelty === 'new' && p.status === 'open' && ['high', 'fatal'].includes(p.severity) && (
+          <Badge kind="status-unresolved" title="The evidence pass gave no ruling on this point; it may be right">not checked</Badge>
+        )}
         {p.needs_real_world_data && <Badge kind="realworld">needs real-world data</Badge>}
         <span className="point-claim">{p.claim}</span>
         <span className="point-toggle">{open ? '−' : '+'}</span>

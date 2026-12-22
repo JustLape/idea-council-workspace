@@ -8,10 +8,11 @@ from __future__ import annotations
 
 from collections import Counter
 
+from .engine.loop import unchecked_points
 from .engine.schemas import SEVERITY_RANK, Point, Session
 
 STATE_TEXT = {
-    "exhausted": "Exhausted: the council ran out of materially new points",
+    "exhausted": "Exhausted: the council ran out of new points that hold up",
     "max_rounds": "Stopped at the round limit (not exhausted)",
     "budget": "Stopped by the call budget (not exhausted)",
     "stopped": "Stopped by the user",
@@ -70,7 +71,8 @@ def render_report(s: Session) -> str:
     confirmed = _sorted([p for p in accepted if p.status == "confirmed"])
     refuted = _sorted([p for p in accepted if p.status == "refuted"])
     real_world = _sorted([p for p in accepted if p.needs_real_world_data])
-    open_left = _sorted([p for p in accepted if p.status in ("open", "unresolved") and not p.needs_real_world_data
+    unchecked = _sorted(unchecked_points(s))
+    open_left = _sorted([p for p in accepted if p.status == "unresolved" and not p.needs_real_world_data
                          and SEVERITY_RANK[p.severity] >= 2])
     last_syn = next((r.synthesis for r in reversed(s.rounds) if r.synthesis), None)
     final = s.current_proposal()
@@ -125,10 +127,15 @@ def render_report(s: Session) -> str:
         out += [_point_block(p) for p in real_world]
         out += [""]
     if open_left:
-        out += ["Still open (evidence attempts used up, or web search disabled):", ""]
+        out += ["Tested but unresolved (more desk research could settle these; web search may be off):", ""]
         out += [_point_block(p) for p in open_left]
         out += [""]
-    if not real_world and not open_left:
+    if unchecked:
+        out += [f"**Not checked** ({len(unchecked)}): the evidence pass tests only a few points per round and gave no "
+                "ruling on these. They may be right; read them before you decide:", ""]
+        out += [_point_block(p) for p in unchecked]
+        out += [""]
+    if not real_world and not open_left and not unchecked:
         out += ["(nothing high-severity left open)", ""]
 
     out += ["## Idea Ledger", "", f"- Goal: {s.ledger.goal}", f"- Target user: {s.ledger.target_user}", ""]

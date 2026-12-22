@@ -1,11 +1,16 @@
 """Iteration until exhaustion: the round loop, stop conditions, auto/step modes, user input.
 
-Exhausted = the last `quiet_rounds` (default 2) consecutive completed rounds produced no
-new point of severity >= the round's bar (`min_severity`, default medium; from round
-`late_from_round` (4) on, `late_min_severity`, default high), AND no high/fatal point is
-still open or unresolved in a way that more desk evidence could settle (each point gets
-at most `max_evidence_attempts_per_point` evidence passes). Points that need real-world
-data do not block: they are reported with their cheapest test.
+Exhausted = the last `quiet_rounds` (default 2) consecutive completed rounds were quiet AND
+no high/fatal point is left that more desk evidence could settle (each point gets at most
+`max_evidence_attempts_per_point` evidence passes). Points that need real-world data do not
+block: they are reported with their cheapest test.
+
+Early round: quiet = no new point of severity >= `min_severity` (default medium).
+Late round (from `late_from_round`, 4): quiet = the evidence pass confirmed no point of severity
+>= `late_min_severity` (default high). New serious points alone do not keep the council going,
+because critics never run out of objections; ones that hold up do. A round whose serious points
+got no ruling is never quiet. The pass tests a few points per round, so once the last round is
+late, serious points it never reached do not block either: they are named as not checked.
 
 The loop also stops on max_rounds, the session/daily call budget, or the Stop button.
 """
@@ -14,14 +19,15 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections import Counter
 
-from ..council_config import estimate_round_calls
+from ..council_config import StopRule, estimate_round_calls
 from ..llm.limits import BudgetExceeded
 from ..llm.types import utcnow
 from .context import Ctx, EngineError
 from .critique import run_framing
 from .round import count_round_calls, new_round, run_round
-from .schemas import SEVERITY_RANK, LedgerItem, Point, Session, UserInput
+from .schemas import SEVERITY_RANK, LedgerItem, Point, RoundRecord, Session, UserInput
 
 log = logging.getLogger("idea_council.loop")
 
@@ -37,8 +43,35 @@ def blocking_points(s: Session, max_attempts: int) -> list[Point]:
     return out
 
 
-def check_exhausted(s: Session, quiet_rounds: int, min_severity: str, max_attempts: int) -> tuple[bool, str]:
+def unchecked_points(s: Session) -> list[Point]:
+    """High/fatal points the evidence pass never ruled on."""
+    return [p for p in s.accepted_points() if SEVERITY_RANK[p.severity] >= 2 and p.status == "open"]
+
+
+def why_loud(s: Session, r: RoundRecord, stop: StopRule) -> str | None:
+    """Why this round keeps the council going; None = a quiet round."""
+    bar = r.min_severity or stop.severity_for(r.number)
+    if not stop.is_late(r.number):
+        return f"round {r.number} still produced {r.new_medium_plus} new point(s) of severity >= {bar}" if r.new_medium_plus else None
+
+    def serious(pid: str) -> bool:
+        return SEVERITY_RANK[s.points[pid].severity] >= SEVERITY_RANK[bar]
+
+    ruled = {j.point_id: j.verdict for j in r.judgments}
+    confirmed = [pid for pid, verdict in ruled.items() if verdict == "confirmed" and serious(pid)]
+    if confirmed:
+        return f"round {r.number}'s evidence pass confirmed {', '.join(confirmed)} (severity >= {bar})"
+    no_ruling = [ch.point_id for ch in r.challenges if serious(ch.point_id) and ch.point_id not in ruled]
+    if no_ruling:
+        return f"round {r.number}'s evidence pass gave no ruling on {', '.join(no_ruling)}"
+    if r.new_medium_plus and not any(pid in ruled and serious(pid) for pid in r.new_point_ids):
+        return f"round {r.number} produced {r.new_medium_plus} new point(s) of severity >= {bar} and none of them was checked"
+    return None
+
+
+def check_exhausted(s: Session, stop: StopRule, max_attempts: int) -> tuple[bool, str]:
     """(exhausted?, human-readable evidence)."""
+    quiet_rounds = stop.quiet_rounds
     done = [r for r in s.rounds if r.status in ("complete", "partial")]
     if len(done) < quiet_rounds:
         return False, f"only {len(done)} round(s) so far; need {quiet_rounds} quiet rounds in a row"
@@ -48,11 +81,13 @@ def check_exhausted(s: Session, quiet_rounds: int, min_severity: str, max_attemp
         return False, "a recent round was incomplete, so it cannot count as quiet"
     if numbers != list(range(numbers[0], numbers[0] + quiet_rounds)):
         return False, "recent rounds are not consecutive"
-    loud = [r for r in last if r.new_medium_plus > 0]
+    loud = [why for r in last if (why := why_loud(s, r, stop))]
     if loud:
-        r = loud[-1]
-        return False, f"round {r.number} still produced {r.new_medium_plus} new point(s) of severity >= {r.min_severity or min_severity}"
-    blocking = blocking_points(s, max_attempts)
+        return False, loud[-1]
+    late = stop.is_late(numbers[-1])
+    unchecked = unchecked_points(s) if late else []
+    left = {p.id for p in unchecked}
+    blocking = [p for p in blocking_points(s, max_attempts) if p.id not in left]
     if blocking:
         return False, ("high/fatal points still open that more evidence could settle: "
                        + ", ".join(p.id for p in blocking))
@@ -60,8 +95,18 @@ def check_exhausted(s: Session, quiet_rounds: int, min_severity: str, max_attemp
     real_world = [p for p in s.accepted_points() if p.needs_real_world_data]
     tail = (f"; {len(real_world)} open item(s) need real-world data ({', '.join(p.id for p in real_world[:8])}): "
             "see their cheapest tests" if real_world else "")
-    bar = last[-1].min_severity or min_severity
-    return True, f"{span} produced 0 new points of severity >= {bar}; no high/fatal point is left that desk evidence could settle{tail}."
+    bar = last[-1].min_severity or stop.severity_for(numbers[-1])
+    raised = sum(r.new_medium_plus for r in last)
+    if raised:
+        rulings = Counter(j.verdict for r in last for j in r.judgments)
+        what = (f"{span} raised {raised} new point(s) of severity >= {bar}, but the evidence pass confirmed none "
+                f"({rulings.total()} tested: {rulings['refuted']} refuted, {rulings['unresolved']} unresolved)")
+    else:
+        what = f"{span} produced 0 new points of severity >= {bar}"
+    rest = (f"{len(unchecked)} high/fatal point(s) were NOT checked, so they may still be right: "
+            f"{', '.join(p.id for p in unchecked[:12])}{', ...' if len(unchecked) > 12 else ''}"
+            if unchecked else "no high/fatal point is left that desk evidence could settle")
+    return True, f"{what}; {rest}{tail}."
 
 
 def apply_user_input(s: Session, ui: UserInput) -> None:
@@ -137,8 +182,7 @@ class Runner:
                     self._set_state("stopped", "stopped by user")
                     return
                 if len(self.s.rounds) >= self.s.max_rounds:
-                    _, why = check_exhausted(self.s, cfg.stop.quiet_rounds, cfg.stop.min_severity,
-                                             cfg.budgets.max_evidence_attempts_per_point)
+                    _, why = check_exhausted(self.s, cfg.stop, cfg.budgets.max_evidence_attempts_per_point)
                     self._set_state("max_rounds", f"reached max_rounds ({self.s.max_rounds})", f"Not exhausted: {why}.")
                     return
                 problem = self.budget_preflight()
@@ -147,8 +191,7 @@ class Runner:
                     return
                 await run_round(self.c, new_round(self.c))
                 self.s.calls_used, self.s.cost_usd = self.c.gw.session_calls, round(self.c.gw.session_cost, 6)
-                done, why = check_exhausted(self.s, cfg.stop.quiet_rounds, cfg.stop.min_severity,
-                                            cfg.budgets.max_evidence_attempts_per_point)
+                done, why = check_exhausted(self.s, cfg.stop, cfg.budgets.max_evidence_attempts_per_point)
                 if done:
                     self._set_state("exhausted", "exhausted", why)
                     return

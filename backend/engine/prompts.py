@@ -43,6 +43,12 @@ CHANGE_KINDS = """change_kind: the biggest thing that changes if the point is tr
 - nothing: no change is needed.
 Alarming wording does not make a change bigger. If fixing one part answers the point, it is one_part, however serious that part is. If your sentence says a different or smaller product would do the job, it is core_plan, not one_part."""
 
+RULINGS = """Judge the objection against the CURRENT PROPOSAL as it is written, not against an improved version of it.
+- confirmed: the objection is true of the proposal as written. It stays confirmed when the challenge offers a good fix or redesign: the proposal does not contain that fix yet. Name the fix in the rationale.
+- refuted: the objection is false about the proposal as written: its facts, arithmetic or assumptions are wrong, or the proposal already handles it. A claim that something is impossible for anyone is also refuted by one concrete way to do it.
+- unresolved: the evidence does not settle whether it is true.
+If your rationale would say "the objection is correct, but it can be fixed", the verdict is confirmed."""
+
 LATE_ROUND = ("This is a late round and the proposal is already detailed. Raise ONLY points of severity "
               "high or fatal on the scale above. Do not raise implementation details and do not propose "
               "extra services, infrastructure or settings. ")
@@ -297,8 +303,7 @@ def judge(s: Session, round_no: int, items: list[tuple[str, Point, str]], web: b
         ),
         user_msg(
             f"{context(s, round_no)}\n\nOBJECTIONS AND CHALLENGES\n{blocks}\n\nTASK\n"
-            "For each item decide: confirmed (the objection holds), refuted (the challenge wins) or "
-            "unresolved (the evidence does not settle it). State the decisive evidence, what evidence "
+            f"For each item give a verdict.\n{RULINGS}\n\nState the decisive evidence, what evidence "
             "would settle it, and whether more desk research (reading/searching/calculating) could "
             "settle it (settleable_by_desk_research=true) or it needs real-world data such as user "
             f"interviews or a launch (false). {web_note}\n\nReturn JSON shaped like:\n{JUDGMENT_EXAMPLE}"

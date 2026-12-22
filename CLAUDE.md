@@ -29,7 +29,7 @@ show it has run out of new, useful points, or when a budget runs out. User docs:
 | `backend/engine/schemas.py` | Model output schemas (lenient) and stored state (`Session`, `Point`, `Ledger`, `RoundRecord`, `Proposal`) |
 | `backend/engine/critique.py` | R0 framing (neutral third person plus ledger), R1 parallel critique, R2 anonymous peer review |
 | `backend/engine/novelty.py` | Lexical dedup, then peer votes, then one LLM judge call, which also grades severity (it picks a `change_kind`, `CHANGE_SEVERITY` maps it to a grade; the critic's grade is hidden; the lower counts; `claimed_severity` keeps the original). Sets `new_medium_plus` per round |
-| `backend/engine/evidence.py` | R3: impossibility challenge by another seat, then the researcher's verdicts. Web search only when enabled; it is paid |
+| `backend/engine/evidence.py` | R3: impossibility challenge by another seat, then the researcher's verdicts (`prompts.RULINGS`: judged against the proposal as written; true but fixable = confirmed). Web search only when enabled; it is paid |
 | `backend/engine/synthesis.py` | R4: chairman verdict, ledger updates and proposal v(n+1) with a diff. `plan_unlockers`: from `late_from_round` on the proposal changes only for confirmed points at the bar or new author input. User facts and evidence rulings cannot be overridden |
 | `backend/engine/loop.py` | Round loop, stop rule (`check_exhausted`), step mode, user input |
 | `backend/manager.py` | Background runs (one at a time), preflight budget, usage report, interrupted and resume |
@@ -47,7 +47,7 @@ These stock files are unused and kept for reference: `backend/config.py`, `openr
 - Never read, print or log `.env` or API keys. Configs name the env var. `key_present` is the only key info exposed.
 - No silent failures. Every attempt is a `CallRecord`, written to `data/logs/` and to the session's `.calls.jsonl`. Seat failures and substitutions are counted on the session and shown in the UI and the report.
 - Source URLs a model writes itself are always `verified=False`. Only URLs that come back in web-search annotations can be verified.
-- Stop rule: `quiet_rounds` consecutive rounds with no new point at or above the round's bar (`StopRule.severity_for`: `min_severity`, then `late_min_severity` from `late_from_round` on), and no high or fatal point still open that desk evidence could settle. Late rounds also narrow the critique, review and synthesis prompts (`prompts.LATE_ROUND`).
+- Stop rule (`loop.why_loud`, `check_exhausted`): `quiet_rounds` consecutive quiet rounds, and no high or fatal point left that desk evidence could settle. The bar is `StopRule.severity_for` (`min_severity`, then `late_min_severity` from `late_from_round` on). Early round: quiet = no new point at the bar. Late round: quiet = the evidence pass confirmed none; missing rulings are never quiet; points it never reached do not block but must be named as not checked. Late rounds also narrow the critique, review and synthesis prompts (`prompts.LATE_ROUND`).
 - Peer-review labels come from `engine/labels.py`. They work for any number of points.
 - Paid features (web search, paid models) stay off by default. Ask the user before enabling them.
 - Keep files under 500 lines.
