@@ -194,12 +194,14 @@ async def run(args: argparse.Namespace) -> int:
     out_dir.mkdir(parents=True, exist_ok=True)
     name = s.title if s.title and s.title != "New idea" else " ".join(s.idea_original.split()[:6])
     path = out_dir / f"{dt.date.today().isoformat()}-{slugify(name)}{'-demo' if s.mock else ''}.md"
-    path.write_text(render_report(s), encoding="utf-8")
+    calls = m.store.calls(s.id)
+    path.write_text(render_report(s, calls), encoding="utf-8")
     _out(f"\nResult: {s.state} - {s.stop_evidence or s.error or s.stop_reason}")
     for what, v in (("your idea", s.idea_verdict), ("the council's version", s.plan_verdict)):
         if v:
             _out(f"Verdict on {what} (v{v.version}): {v.verdict.upper()} ({v.confidence:.2f}, round {v.round})")
-    _out(f"Calls: {s.calls_used} · failures: {s.failures} · substitutions: {s.substitutions} · "
+    tries = sum(c["status"] in ("error", "invalid_json") for c in calls)
+    _out(f"Calls: {s.calls_used} · failed attempts: {tries} ({s.failures} for good) · substitutions: {s.substitutions} · "
          f"cost: {spent_text(s.cost_usd, s.cost_estimated_usd)}")
     _out(f"REPORT: {path}")
     return 1 if s.state == "error" else 0

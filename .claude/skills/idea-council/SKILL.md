@@ -24,7 +24,7 @@ A free run that fits into today's calls needs no extra question. `--allow-paid` 
 Read the whole report first.
 
 - **Why it stopped.** Only "exhausted" means that it ran out of points. With "budget" or "max_rounds" it was cut off: say so.
-- **The verdict on the user's idea**, with its confidence, before anything else about the plan. The second verdict is about the council's rewrite: call it that.
+- **The verdict on the user's idea**, with its confidence, before anything else about the plan. The line under it says which of its points were confirmed, and for which version. If none was confirmed for the idea itself, the verdict is an opinion: say so. The second verdict is about the council's rewrite: call it that.
 - **Confirmed risks, each checked by you.** "Confirmed" is what the models agreed on, not proof: in a test they also confirmed 43 of 103 points that were not flaws. Does the plan really say that, or is it a guess about people or the world? Say which ones hold and why. Each names the version it was judged on, and a later one may already answer it.
 - **Guesses and extras**, apart from the risks: points marked "First ruled a flaw, but …", suggestions and missing details, if they are useful.
 - **Other directions** (another product, user or business). The council did not follow them. The user decides.

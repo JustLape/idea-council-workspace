@@ -24,7 +24,8 @@ from .types import COST_UNKNOWN, CallRecord, LLMError, LLMRequest, LLMResponse
 # Prompt size before a model has answered once; afterwards its own highest ratio is used. (Seen: 0.2-0.5 for most
 # models; GPT-6 Luna Pro reads the prompt several times and bills each pass.)
 TOKENS_PER_CHAR = 0.5
-# An unanswered call may run on for minutes before it is billed. After this long OpenRouter's counter has it.
+# An unanswered call may run on for minutes before it is billed. After this long OpenRouter's counter has it, once it
+# has also caught up with the answered calls: on 2026-12-22 it was still behind 17 minutes after a timeout.
 SETTLE_S = 600.0
 
 
@@ -145,7 +146,8 @@ class Spend:
             missed, self.total = real - self.total, real
             return (f"OpenRouter billed ${missed:.4f} more than this app had counted (or something else used the "
                     "same key). Its figure is used from here on.") if missed > 0.001 else None
-        if self.estimated > self._before_estimated and self._clock() - self._last_unanswered > SETTLE_S:
+        caught_up = real >= self._before + self._exact - 1e-4
+        if caught_up and self.estimated > self._before_estimated and self._clock() - self._last_unanswered > SETTLE_S:
             self.total, self.estimated = max(real, self._before + self._exact), self._before_estimated
         return None
 

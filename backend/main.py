@@ -214,7 +214,7 @@ async def resume_session(session_id: str, req: ResumeSession):
 async def export_report(session_id: str):
     s = _load(session_id)
     safe = "".join(ch if ch.isalnum() else "-" for ch in s.title.lower()).strip("-")[:50] or "idea"
-    return PlainTextResponse(render_report(s), media_type="text/markdown; charset=utf-8",
+    return PlainTextResponse(render_report(s, manager.store.calls(session_id)), media_type="text/markdown; charset=utf-8",
                              headers={"Content-Disposition": f'attachment; filename="idea-council-{safe}.md"'})
 
 

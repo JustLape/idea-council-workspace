@@ -19,6 +19,7 @@ export function VerdictBlock({ title, v }) {
         {v.verdict.toUpperCase()} <small>confidence {v.confidence.toFixed(2)} · round {v.round}</small>
       </div>
       <p>{v.rationale}</p>
+      {v.basis && <p className="warn">The points it names, checked by the app against the council&apos;s rulings. {v.basis}</p>}
     </div>
   );
 }

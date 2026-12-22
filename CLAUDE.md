@@ -19,10 +19,11 @@ AI models from different families criticise an idea over several rounds, and a c
 
 - **It stays the author's idea.** The council may make it smaller, cheaper or safer. Another product, user or business becomes a question to the author. One run had turned a map for athletes into an inspection service for cities. The verdict on the author's idea comes first, apart from the one on the council's version.
 - **"Confirmed" needs a named failure** of the plan as written that follows from the plan itself or from a rule. Suggestions, missing details and guesses about people don't stop a run from ending and don't change a late plan, because critics never run out of them.
-- **From round 4 on, only what the evidence pass confirmed counts.** Told that only serious points matter, critics call nearly everything serious, so their own grades can't decide when to stop.
-- **A link that a model writes is never shown as checked.** The prompt forbids links, and the models still wrote 149 in three runs.
+- **From round 4 on, only what the evidence pass confirmed counts.** Told that only serious points matter, critics call nearly everything serious, so their own grades can't decide when to stop. Once something is confirmed, the chairman also changes other things: 5 of 11 late changes in the fourth paid run.
+- **The app writes under each verdict which of its points were confirmed, and for which version.** The chairman is told to call only confirmed points confirmed, and in three of four paid runs it did so with others.
+- **A link that a model writes is never shown as checked**, only one that came back from a web search. The critics have no web access and still cite about 50 links a run.
 - **Every failed, replaced or unanswered call is visible** in the log, the page and the report. It counts toward the money cap at its highest possible price when the real one is unknown.
-- **Judge prompts change by measurement, not by reading well.** One that was tested only on true objections confirmed 24 of 24. The second look cut wrong confirmations from 58 to 7 of 76 on the points it was written for, but only from 70 to 43 of 103 on new ones. Three more tries missed the goal with cheap models: rewording, a checker that must quote the plan, two judges that must agree. A stronger judge is untested.
+- **Judge prompts change by measurement, not by reading well.** One that was tested only on true objections confirmed 24 of 24. The second look cut wrong confirmations from 58 to 7 of 76 on the points it was written for, but only from 70 to 43 of 103 on new ones. In the fourth paid run 2 of 6 confirmed points were real flaws, and one wrong one kept the run from ending as exhausted. Three more tries missed the goal with cheap models: rewording, a checker that must quote the plan, two judges that must agree. A stronger judge is untested.
 
 ## Working here
 

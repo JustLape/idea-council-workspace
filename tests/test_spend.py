@@ -217,14 +217,17 @@ async def test_estimates_are_replaced_once_the_late_calls_must_be_billed():
     assert spend.total == pytest.approx(0.12) and spend.estimated == 0
 
 
-async def test_a_slow_counter_never_hides_a_known_cost():
+async def test_a_counter_that_lags_behind_settles_nothing():
     spend, client, clock, _ = await _spend()
     _call(spend, 0.10)
     _call(spend, None)
-    client.usage += 0.01
+    high = spend.total
+    client.usage += 0.01  # it has not even seen the answered call yet
     clock.now += SETTLE_S + 1
+    assert await spend.settle() is None and spend.total == high and spend.estimated > 0
+    client.usage += 0.09  # caught up: the late call was never billed
     await spend.settle()
-    assert spend.total == pytest.approx(0.10)
+    assert spend.total == pytest.approx(0.10) and spend.estimated == 0
 
 
 async def test_a_resumed_session_keeps_what_it_spent_before():

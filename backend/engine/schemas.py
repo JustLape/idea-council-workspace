@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field, computed_field
@@ -172,6 +173,7 @@ class VerdictOn(BaseModel):
     verdict: Verdict
     confidence: float
     rationale: str
+    basis: str = ""  # written by code: which of the points it names were confirmed
 
 
 class UserInput(BaseModel):
@@ -228,10 +230,10 @@ class Session(BaseModel):
             syn = r.synthesis
             if syn and r.proposal_version == 1:
                 return VerdictOn(round=r.number, version=1, verdict=syn.verdict, confidence=syn.confidence,
-                                 rationale=syn.verdict_rationale)
+                                 rationale=syn.verdict_rationale, basis=self._basis(syn.verdict_rationale, 1))
             if syn and syn.idea_verdict:
                 return VerdictOn(round=r.number, version=1, verdict=syn.idea_verdict, confidence=syn.idea_confidence,
-                                 rationale=syn.idea_rationale)
+                                 rationale=syn.idea_rationale, basis=self._basis(syn.idea_rationale, 1))
         return None
 
     @computed_field  # type: ignore[prop-decorator]
@@ -241,8 +243,22 @@ class Session(BaseModel):
         r = next((r for r in reversed(self.rounds) if r.synthesis), None)
         if r is None or r.synthesis is None or r.proposal_version == 1:
             return None
+        why = r.synthesis.verdict_rationale
         return VerdictOn(round=r.number, version=r.proposal_version, verdict=r.synthesis.verdict,
-                         confidence=r.synthesis.confidence, rationale=r.synthesis.verdict_rationale)
+                         confidence=r.synthesis.confidence, rationale=why, basis=self._basis(why, r.proposal_version))
+
+    def _basis(self, why: str, version: int) -> str:
+        """What the council's own rulings say about the points a verdict names. The chairman is told to call only
+        confirmed points confirmed, and in three of four real runs it did so with others; so the code checks."""
+        ruled = {j.point_id: (j.verdict, r.proposal_version) for r in self.rounds for j in r.judgments}
+        named = sorted(set(re.findall(r"\bP\d{3,}\b", why)) & self.points.keys())
+        confirmed = {p: ruled[p][1] for p in named if ruled.get(p, ("", 0))[0] == "confirmed"}
+        elsewhere = ("the council's versions, not for your idea" if version == 1 else
+                     "an earlier version, which this one may already answer")
+        groups = (("Not confirmed", [p for p in named if p not in confirmed]),
+                  ("Confirmed", [p for p, v in confirmed.items() if v == version]),
+                  (f"Confirmed for {elsewhere}", [f"{p} (v{v})" for p, v in confirmed.items() if v != version]))
+        return " ".join(f"{what}: {', '.join(points)}." for what, points in groups if points)
 
     @computed_field  # type: ignore[prop-decorator]
     @property

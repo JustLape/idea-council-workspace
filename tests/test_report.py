@@ -75,6 +75,42 @@ def test_suggestions_have_their_own_place_and_flaws_say_which_version():
     assert "P001" not in extra
 
 
+def test_a_verdict_says_which_of_its_points_were_confirmed_and_for_which_version():
+    s = _session()
+    for n in range(1, 5):
+        s.points[f"P00{n}"] = Point(id=f"P00{n}", round=1, seat_id="s", claim="c", novelty="new")
+    rulings = {0: [("P001", "confirmed")], 1: [("P002", "confirmed"), ("P003", "unresolved")]}
+    for i, js in rulings.items():
+        s.rounds[i].judgments = [JudgmentRecord(point_id=p, label="Y01", verdict=v) for p, v in js]
+    says = "P001, P002, P003 and P004 are confirmed, and so is P999."
+    s.rounds[1].synthesis = _syn("kill", says, idea_verdict="pivot", idea_rationale=says)
+    assert s.idea_verdict.basis == ("Not confirmed: P003, P004. Confirmed: P001. "
+                                    "Confirmed for the council's versions, not for your idea: P002 (v2).")
+    assert s.plan_verdict.basis == ("Not confirmed: P003, P004. Confirmed: P002. "
+                                    "Confirmed for an earlier version, which this one may already answer: P001 (v1).")
+    text = render_report(s)
+    _order(text, "## Verdict on your idea", s.idea_verdict.basis, "## Verdict on the council's version", s.plan_verdict.basis)
+    s.rounds = s.rounds[:1]
+    s.rounds[0].synthesis = _syn("pivot", "Only P001 matters.")  # the first round judges the idea itself
+    assert s.idea_verdict.basis == "Confirmed: P001."
+    assert _session().idea_verdict.basis == ""  # it names no point
+
+
+def test_the_report_names_every_failed_attempt():
+    s = _session()
+    s.calls_used = 5
+    def call(status, model="m/one", error=None, **kw):
+        return {"round": 2, "seat": "business", "stage": "review", "requested_model": model, "status": status, "error": error, **kw}
+    calls = [call("ok"), call("repaired"), call("error", error="truncated 200: no text"),
+             call("error", error="truncated 200: no text", round=4, stage="critique"),
+             call("invalid_json", "m/two", "invalid JSON after repair")]
+    text = render_report(s, calls)
+    assert "failed attempts: 3 (0 for good)" in text
+    assert "- `m/one` ×2: truncated 200: no text (round 2 business review, round 4 business critique)" in text
+    assert "- `m/two` ×1: invalid JSON after repair (round 2 business review)" in text
+    assert "failed attempts: 0 (0 for good)" in render_report(s, calls[:2])
+
+
 def test_the_session_list_shows_the_verdict_on_the_idea(tmp_path):
     store = SessionStore(tmp_path)
     s = _session()

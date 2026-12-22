@@ -1,6 +1,7 @@
 """Phase 7: headless CLI."""
 
 from backend import cli
+from backend.llm.mock import MockLLM
 from backend.manager import Manager
 from tests.conftest import FakeClock
 
@@ -14,6 +15,7 @@ def _patch(monkeypatch, tmp_path):
 
 def test_mock_run_writes_report(monkeypatch, tmp_path, capsys):
     _patch(monkeypatch, tmp_path)
+    monkeypatch.setattr("backend.manager.MockLLM", lambda: MockLLM(fail_plan={("critique", "skeptic", 1): ["truncated"]}))
     idea = tmp_path / "idea.md"
     idea.write_text(IDEA, encoding="utf-8")
     code = cli.main(["--idea-file", str(idea), "--config", "lean", "--mock", "--out", str(tmp_path / "rep")])
@@ -25,6 +27,8 @@ def test_mock_run_writes_report(monkeypatch, tmp_path, capsys):
     report = out.strip().splitlines()[-1].removeprefix("REPORT: ")
     text = open(report, encoding="utf-8").read()
     assert text.startswith("# Idea Council report") and report.endswith("-demo.md")
+    assert "failed attempts: 1 (0 for good)" in out and "failed attempts: 1 (0 for good)" in text
+    assert "(round 1 skeptic critique)" in text
 
 
 def test_dry_run_and_bad_input(monkeypatch, tmp_path, capsys):

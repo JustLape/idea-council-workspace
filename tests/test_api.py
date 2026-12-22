@@ -50,7 +50,10 @@ def test_mock_session_runs_to_exhaustion_and_exports(client):
     calls = client.get(f"/api/sessions/{sid}/calls").json()
     assert len(calls) == s["calls_used"] and all("answered_model" in c for c in calls)
     md = client.get(f"/api/sessions/{sid}/report.md")
-    assert md.status_code == 200 and md.text.startswith("# Idea Council report")
+    assert md.status_code == 200 and md.text.startswith("# Idea Council report") and "failed attempts: 0" in md.text
+    api.manager.store.append_call(sid, '{"round": 1, "seat": "skeptic", "stage": "critique", "requested_model": "m", '
+                                       '"status": "error", "error": "timeout"}')
+    assert "failed attempts: 1" in client.get(f"/api/sessions/{sid}/report.md").text
     assert any(x["id"] == sid for x in client.get("/api/sessions").json())
     # mock runs never touch the real daily quota
     assert client.get("/api/usage").json()["today"]["total"] == 0
