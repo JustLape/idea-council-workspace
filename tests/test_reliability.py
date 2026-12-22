@@ -1,5 +1,8 @@
 """Rate limiter, budgets, retries/backoff, backup substitution."""
 
+import subprocess
+import sys
+
 import pytest
 
 from backend.council_config import load_config
@@ -45,6 +48,17 @@ def test_usage_tracker_persists_and_enforces(tmp_path):
         u2.check("other", provider_limit=100, daily_limit=3)
     assert e.value.scope == "daily"
     assert UsageTracker(tmp_path, day_fn=lambda: "2026-12-22").today()["total"] == 0  # new UTC day
+
+
+def test_two_programs_can_count_at_the_same_time(tmp_path):
+    """The web app and the CLI share one counter. Two that wrote at once used to crash a run or lose counts."""
+    code = ("import sys; from pathlib import Path; from backend.llm.limits import UsageTracker\n"
+            "u = UsageTracker(Path(sys.argv[1]))\n"
+            "for _ in range(40): u.add('openrouter')")
+    programs = [subprocess.Popen([sys.executable, "-c", code, str(tmp_path)], stderr=subprocess.PIPE) for _ in range(4)]
+    errors = [p.communicate(timeout=60)[1].decode(errors="replace")[-300:] for p in programs]
+    assert [p.returncode for p in programs] == [0] * 4, errors
+    assert UsageTracker(tmp_path).today()["providers"] == {"openrouter": 160}
 
 
 def _gw(tmp_path, mock, **budgets):

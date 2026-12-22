@@ -2,19 +2,19 @@
 
 - TokenBucket: per-provider requests-per-minute limiter. Capacity + refill are chosen so
   that no 60-second window can contain more than `rpm` requests.
-- UsageTracker: calls per UTC day, per provider and in total, saved to data/usage/.
+- UsageTracker: calls per UTC day, per provider and in total, saved to data/usage/usage.db.
 - BudgetExceeded: raised before a call that would break a session or daily budget.
 """
 
 from __future__ import annotations
 
 import asyncio
-import json
-import os
+import sqlite3
 import time
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Awaitable, Callable
+from typing import Awaitable, Callable, Iterator
 
 Clock = Callable[[], float]
 Sleep = Callable[[float], Awaitable[None]]
@@ -76,34 +76,34 @@ def utc_day() -> str:
 
 
 class UsageTracker:
-    """Calls per UTC day. One small JSON file per day; written after every call."""
+    """Calls per UTC day and provider, written after every call.
+
+    SQLite, because the web app and the CLI may count at the same time: no count gets lost and nobody has to wait for a file.
+    """
 
     def __init__(self, base_dir: Path, day_fn: Callable[[], str] = utc_day):
-        self.base_dir = Path(base_dir)
+        self.path = Path(base_dir) / "usage.db"
         self.day_fn = day_fn
-        self._cache_day: str | None = None
-        self._data: dict = {}
 
-    def _path(self, day: str) -> Path:
-        return self.base_dir / f"{day}.json"
-
-    def _load(self) -> dict:
-        day = self.day_fn()
-        if self._cache_day != day:
-            path = self._path(day)
-            try:
-                self._data = json.loads(path.read_text(encoding="utf-8"))
-            except (FileNotFoundError, json.JSONDecodeError):
-                self._data = {"day": day, "total": 0, "providers": {}}
-            self._cache_day = day
-        return self._data
+    @contextmanager
+    def _db(self) -> Iterator[sqlite3.Connection]:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        con = sqlite3.connect(self.path, timeout=30)
+        try:
+            with con:  # commits at the end
+                con.execute("CREATE TABLE IF NOT EXISTS calls (day TEXT, provider TEXT, n INTEGER, PRIMARY KEY (day, provider))")
+                yield con
+        finally:
+            con.close()
 
     def today(self) -> dict:
-        data = self._load()
-        return {"day": data["day"], "total": data["total"], "providers": dict(data["providers"])}
+        day = self.day_fn()
+        with self._db() as con:
+            providers = dict(con.execute("SELECT provider, n FROM calls WHERE day = ?", (day,)))
+        return {"day": day, "total": sum(providers.values()), "providers": providers}
 
     def check(self, provider: str, provider_limit: int, daily_limit: int) -> None:
-        data = self._load()
+        data = self.today()
         if data["total"] >= daily_limit:
             raise BudgetExceeded(
                 "daily", f"daily call budget reached ({data['total']}/{daily_limit} calls today, UTC)"
@@ -117,7 +117,7 @@ class UsageTracker:
 
     def reconcile(self, provider: str, used: int) -> int:
         """Set today's count for a provider to the provider's own figure. Returns the change."""
-        delta = used - self._load()["providers"].get(provider, 0)
+        delta = used - self.today()["providers"].get(provider, 0)
         if delta:
             self.add(provider, delta)
         return delta
@@ -127,11 +127,6 @@ class UsageTracker:
         self.add(provider, -1)
 
     def add(self, provider: str, n: int = 1) -> None:
-        data = self._load()
-        data["total"] += n
-        data["providers"][provider] = data["providers"].get(provider, 0) + n
-        self.base_dir.mkdir(parents=True, exist_ok=True)
-        path = self._path(data["day"])
-        tmp = path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(data), encoding="utf-8")
-        os.replace(tmp, path)
+        with self._db() as con:
+            con.execute("INSERT INTO calls VALUES (?, ?, ?) ON CONFLICT (day, provider) DO UPDATE SET n = n + excluded.n",
+                        (self.day_fn(), provider, n))
