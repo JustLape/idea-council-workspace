@@ -20,6 +20,8 @@ def test_mock_run_writes_report(monkeypatch, tmp_path, capsys):
     out = capsys.readouterr().out
     assert code == 0
     assert "Result: exhausted" in out
+    assert "Verdict on your idea (v1): PIVOT (0.70, round 3)" in out
+    assert "Verdict on the council's version (v3): PURSUE (0.60, round 3)" in out
     report = out.strip().splitlines()[-1].removeprefix("REPORT: ")
     text = open(report, encoding="utf-8").read()
     assert text.startswith("# Idea Council report") and report.endswith("-demo.md")

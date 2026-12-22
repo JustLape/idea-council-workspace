@@ -20,7 +20,7 @@ export function LiveStatus({ live, names, running }) {
           {seats.map(([key, st]) => (
             <span key={key} className={`seat-pill st-${st.status}`} title={st.error || st.model || ''}>
               {names[st.seat] || st.seat}
-              {st.stage?.startsWith('challenge') ? ' (challenge)' : ''}: {st.status}
+              {st.stage?.startsWith('challenge') ? ' (challenge)' : st.stage === 'scope' ? ' (still your idea?)' : ''}: {st.status}
               {st.substituted ? ` ⇄ ${shortModel(st.model)}` : ''}
             </span>
           ))}
@@ -77,7 +77,7 @@ export function ProposalHistory({ session }) {
   const list = [...session.proposals].reverse();
   return (
     <div className="proposals">
-      <p className="small muted">v1 is your idea rewritten neutrally. Each round's chairman writes v(n+1); later rounds critique the newest accepted version.</p>
+      <p className="small muted">v1 is your idea rewritten neutrally. Each round's chairman writes v(n+1); later rounds critique the newest accepted version. A version that is no longer your idea is not adopted.</p>
       <details className="small">
         <summary>Your original wording (never shown to the models)</summary>
         <p>{session.idea_original}</p>
@@ -88,12 +88,13 @@ export function ProposalHistory({ session }) {
             <b>v{p.version}</b> <span className="muted small">round {p.round_created}</span>{' '}
             <Badge kind={`dec-${p.decision}`}>{p.decision}</Badge>
           </div>
+          {p.scope_note && <p className="small warn">Not adopted, because it is no longer your idea: {p.scope_note}</p>}
           {p.change_summary.length > 0 && <ul className="small">{p.change_summary.map((c, i) => <li key={i}>{c}</li>)}</ul>}
           <p className="proposal-text">{p.text}</p>
           {p.diff && (
             <>
               <button className="link small" onClick={() => setOpen(open === p.version ? null : p.version)}>
-                {open === p.version ? 'Hide diff' : `Show diff vs v${p.version - 1}`}
+                {open === p.version ? 'Hide diff' : `Show diff vs ${p.diff.match(/^--- (v\d+)/)?.[1] ?? 'the version before'}`}
               </button>
               {open === p.version && <Diff text={p.diff} />}
             </>

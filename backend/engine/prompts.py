@@ -43,11 +43,15 @@ CHANGE_KINDS = """change_kind: the biggest thing that changes if the point is tr
 - nothing: no change is needed.
 Alarming wording does not make a change bigger. If fixing one part answers the point, it is one_part, however serious that part is. If your sentence says a different or smaller product would do the job, it is core_plan, not one_part."""
 
-RULINGS = """Judge the objection against the CURRENT PROPOSAL as it is written, not against an improved version of it.
-- confirmed: the objection is true of the proposal as written. It stays confirmed when the challenge offers a good fix or redesign: the proposal does not contain that fix yet. Name the fix in the rationale.
-- refuted: the objection is false about the proposal as written: its facts, arithmetic or assumptions are wrong, or the proposal already handles it. A claim that something is impossible for anyone is also refuted by one concrete way to do it.
-- unresolved: the evidence does not settle whether it is true.
-If your rationale would say "the objection is correct, but it can be fixed", the verdict is confirmed."""
+RULINGS = """1. if_built_as_written: what concretely fails, and for whom, if the author builds the CURRENT PROPOSAL exactly as it is written, not an improved version of it. Write "nothing" if nothing fails.
+2. evidence: what shows that: a line of the proposal, arithmetic (each step) or a source.
+3. finding: the one that matches your own two sentences.
+- flaw: something the proposal says, promises or relies on fails, and your evidence shows it: numbers that do not add up, parts that contradict each other, a step that cannot work, a promise it cannot keep. It stays a flaw when a good fix exists: name the fix in the rationale.
+- missing_detail: the proposal leaves something open (a step, a cost, an owner, a limit) that the author can add without changing the plan.
+- suggestion: another way, an extra, a different focus or a better version. The proposal works without it.
+- false: the objection is wrong about the proposal: its facts, arithmetic or reading are wrong, or the proposal already handles it. "Impossible for anyone" is also false when there is one concrete way to do it.
+- undecided: it depends on a fact outside the proposal (what people will do or pay, what others offer, what a law says) that you can neither derive nor cite.
+"The proposal does not mention X" is not a flaw by itself: show what fails without X, or pick missing_detail or suggestion. An outside fact that only sounds likely is not evidence: pick undecided."""
 
 LATE_ROUND = ("This is a late round and the proposal is already detailed. Raise ONLY points of severity "
               "high or fatal on the scale above. Do not raise implementation details and do not propose "
@@ -56,11 +60,11 @@ LATE_ROUND = ("This is a late round and the proposal is already detailed. Raise 
 VERDICTS = ("pursue = worth building as written, with normal fixes along the way; pivot = worth it only after "
             "changing what is built, for whom, or from which data; kill = not worth building even then")
 
-SCOPE_RULE = """SCOPE: the revised proposal must still be THE AUTHOR'S IDEA (v1): the same main thing, for the same people, for the same goal. You may make it smaller, simpler, cheaper or safer: fewer features, one place first, a web page instead of an app, other data, a manual first version. You may not turn it into another product, a service for other users, or a business built around other customers, even if that looks better, unless the author's own input asks for it. Put such a direction into other_directions instead: what, for whom, and why it may be better. The author decides about it. An independent check compares the revised proposal with the author's idea and drops it if it became something else."""
+SCOPE_RULE = """SCOPE: the revised proposal must still be THE AUTHOR'S IDEA (v1): the same main thing, for the same people, for the same goal. You may make it smaller, simpler, cheaper or safer: fewer features, one place first, a web page instead of an app, other data, a manual first version, adverts or sponsors on the same product. You may not turn it into another product, a service for other users, or a business built around other customers, even if that looks better, unless the author's own input asks for it. Put such a direction into other_directions instead: what, for whom, and why it may be better. The author decides about it. An independent check compares the revised proposal with the author's idea and drops it if it became something else."""
 
 SCOPE_KINDS = """scope: is the revision still the author's idea?
-- same_idea: the same main thing for the same people. It stays the same idea when it is smaller, simpler, cheaper or safer: fewer features, one place first, a web page instead of an app, other data, a manual first version, another way to earn from the same users.
-- different_user: it now mainly serves other people, or is built around other paying customers.
+- same_idea: the same main thing for the same people. It stays the same idea when it is smaller, simpler, cheaper or safer: fewer features, one place first, a web page instead of an app, other data, a manual first version, or another way to earn, such as adverts or sponsors on a product for the same people.
+- different_user: it now mainly serves other people, or its main work is selling a service to other customers.
 - different_product: the main thing it builds is another one.
 - different_goal: it no longer aims at the author's goal.
 Example: the author wants an app where neighbours lend each other tools. A web page for one street, or a shared paper list to start with: same_idea. Lending software sold to housing companies: different_user. A tool rental shop: different_product. What the author asks for in their own input counts as the author's idea."""
@@ -102,10 +106,11 @@ JUDGMENT_EXAMPLE = """{
   "judgments": [
     {
       "label": "X01",
-      "verdict": "confirmed | refuted | unresolved",
-      "rationale": "why, weighing the objection against the challenge",
+      "if_built_as_written": "what concretely fails, and for whom; or: nothing",
       "evidence_type": "reasoning | calculation | source | experiment",
-      "evidence": "the decisive argument or arithmetic, shown step by step",
+      "evidence": "the line of the proposal, the arithmetic (step by step) or the source that shows it",
+      "finding": "flaw | missing_detail | suggestion | false | undecided",
+      "rationale": "why, weighing the objection against the challenge",
       "sources": [{"url": "https://...", "quote": "short quote"}],
       "what_would_settle_it": "the evidence or experiment that would settle it",
       "settleable_by_desk_research": true
@@ -338,7 +343,7 @@ def judge(s: Session, round_no: int, items: list[tuple[str, Point, str]], web: b
         ),
         user_msg(
             f"{context(s, round_no)}\n\nOBJECTIONS AND CHALLENGES\n{blocks}\n\nTASK\n"
-            f"For each item give a verdict.\n{RULINGS}\n\nState the decisive evidence, what evidence "
+            f"For each item write, in this order:\n{RULINGS}\n\nThen say why, what evidence "
             "would settle it, and whether more desk research (reading/searching/calculating) could "
             "settle it (settleable_by_desk_research=true) or it needs real-world data such as user "
             f"interviews or a launch (false). {web_note}\n\nReturn JSON shaped like:\n{JUDGMENT_EXAMPLE}"
@@ -388,7 +393,9 @@ def synthesis(s: Session, round_no: int, points_txt: str, evidence_txt: str,
             "confirmed risks (keep what works; do not just append caveats). Keep it lean and within the "
             "author's time and budget: change the plan for high and fatal points; do not add services, "
             "infrastructure or settings to answer low or medium details. Collect those details at the end "
-            "under 'Build notes' (at most 8 short lines). "
+            "under 'Build notes' (at most 8 short lines). Items marked SUGGESTION or MISSING DETAIL are not "
+            "flaws: missing details belong in the build notes, and a suggestion is worth taking only if it makes "
+            "the plan smaller, cheaper or clearly better for the same user. "
             f"\n{SCOPE_RULE}{again}{lock}\n"
             "7. Ask the author at most 5 questions that only they can answer.\n\n"
             f"Return JSON shaped like:\n{SYNTHESIS_EXAMPLE}"

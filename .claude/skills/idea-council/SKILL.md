@@ -20,9 +20,10 @@ On Windows, uv is in `%USERPROFILE%\.local\bin` if it is not on PATH.
 
    It prints the calls per round, the calls needed to reach "exhausted", and the calls left today.
 3. Pick a config:
-   - `lean` (4 seats, ~40 calls to exhaust) on OpenRouter's free tier (50 calls/day);
-   - `council` (7 seats, ~64 calls) once the user has 1000 calls/day;
-   - `mixed` only when FreeLLMAPI is running on localhost:3001.
+   - `lean` (4 seats, ~43 calls to exhaust) on OpenRouter's free tier (50 calls/day);
+   - `council` (5 seats, ~52 calls) once the user has 1000 calls/day;
+   - `mixed` only when FreeLLMAPI is running on localhost:3001;
+   - `audited` and `paid` cost real money ($1 cap): only after the user agreed to that amount, with `--allow-paid`.
 
    `--check-models` verifies the models still exist (free).
 4. Tell the user the estimate and ask before starting. A real run spends part of the day's quota.
@@ -49,8 +50,13 @@ Read the whole Markdown report. Summarise for the user:
 
 - **Result and stop reason.** "Exhausted" is backed by evidence. "budget" or "max_rounds" means the council was cut
   off: say it was NOT exhausted and how many calls a resume would need.
-- **Verdict** (kill / pivot / pursue), its confidence, and the top risks. Confirmed risks come first.
+- **Verdict on the user's idea** (kill / pivot / pursue) and its confidence. Give this one first. The verdict on the
+  council's version is about the council's rewrite: name it as that, never as a verdict on the idea.
+- **Top risks.** Confirmed ones come first. Each says which version it was judged on; a later one may already answer it.
+- **Suggestions and missing details** are not flaws. Mention the useful ones, apart from the risks.
+- **Other directions** (another product, user or business), if any. The council did not follow them. The user decides.
 - What was **refuted**: objections that turned out not to hold.
+- Any note under "Final proposal", such as that no critic has checked the last version.
 - How claims are backed:
   - `verified source` has a URL that was fetched by web search;
   - `reasoned` is argument or arithmetic only;
@@ -72,6 +78,6 @@ For each item under "What remains unresolved":
   Start from the point's "Cheapest test" and "Would settle it" lines.
 - **Still open, desk-researchable.** Research it with the web tools you have. Quote sources with URLs. Say clearly
   what you could not confirm. Do not mark anything verified unless you read the source yourself.
-- **User questions** at the end of the report. Ask the user. Their answers can be fed into a new step-mode run, or added as facts in the web UI's step panel.
+- **"Questions for you"** near the top of the report. Ask the user. Their answers can be fed into a new step-mode run, or added as facts in the web UI's step panel.
 
 Then offer to re-run on the revised proposal (the report's "Final proposal") with the new facts.

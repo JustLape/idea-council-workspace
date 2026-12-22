@@ -52,12 +52,14 @@ class SessionStore:
                 d = json.loads(path.read_text(encoding="utf-8"))
             except (json.JSONDecodeError, OSError):
                 continue
-            last_syn = next((r.get("synthesis") for r in reversed(d.get("rounds", [])) if r.get("synthesis")), None)
+            # The verdict on the author's own idea. Older files do not store it: there, the last one given on v1.
+            on_v1 = (r["synthesis"] for r in reversed(d.get("rounds", [])) if r.get("synthesis") and r.get("proposal_version") == 1)
+            verdict = d.get("idea_verdict") or next(on_v1, None) or {}
             out.append({
                 "id": d["id"], "title": d.get("title", ""), "created_at": d.get("created_at", ""),
                 "updated_at": d.get("updated_at", ""), "state": d.get("state"), "rounds": len(d.get("rounds", [])),
                 "config_id": d.get("config_id"), "mode": d.get("mode"), "calls_used": d.get("calls_used", 0),
-                "verdict": (last_syn or {}).get("verdict"), "mock": d.get("mock", False),
+                "verdict": verdict.get("verdict"), "mock": d.get("mock", False),
             })
         return sorted(out, key=lambda x: x["created_at"], reverse=True)
 

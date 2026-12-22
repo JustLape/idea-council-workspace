@@ -105,7 +105,7 @@ textarea { width: 100%; resize: vertical; }
 .tab { background: none; color: #555; border: 1px solid transparent; border-bottom: none; border-radius: 6px 6px 0 0; padding: 6px 12px; }
 .tab.active { background: #fff; color: #222; border-color: #ddd; margin-bottom: -1px; font-weight: 600; }
 .tab-alert { color: #b91c1c; }
-.tab-panel { padding: 12px 2px; }
+.tab-panel { padding: 12px 2px; overflow-x: auto; } /* a wide table scrolls by itself, not the whole page */
 .tabs-small .tab { font-size: 12px; padding: 4px 9px; }
 
 /* Points */
@@ -132,6 +132,7 @@ textarea { width: 100%; resize: vertical; }
 .badge-status-confirmed { background: #fde2e2; color: #991b1b; }
 .badge-status-refuted { background: #dcf5e3; color: #166534; }
 .badge-status-unresolved { background: #e0e7ff; color: #3730a3; }
+.badge-status-suggestion { background: #f3e8ff; color: #6b21a8; }
 .badge-ver-verified { background: #dcf5e3; color: #166534; }
 .badge-ver-unverified { background: #fff1db; color: #b45309; }
 .badge-ver-experiment { background: #e0f2fe; color: #075985; }
@@ -158,6 +159,7 @@ table.grid th { background: #f6f7f9; font-weight: 600; font-size: 12px; }
 .row-warn td { background: #fffaeb; }
 .row-err td { background: #fdf2f2; }
 table.calls td { white-space: nowrap; }
+table.calls th, table.calls td { padding: 4px 5px; font-size: 12px; }
 table.calls td:last-child { white-space: normal; }
 
 .round-summary { color: #555; margin-bottom: 4px; }

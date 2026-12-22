@@ -1,5 +1,5 @@
 import { Badge, PointCard, Tabs } from './common';
-import { shortModel, sortPoints } from '../util';
+import { rulingLabel, shortModel, sortPoints } from '../util';
 
 function CallStatus({ res }) {
   if (!res) return null;
@@ -134,8 +134,11 @@ function EvidenceTab({ rnd, session, names }) {
                   {ch.status === 'ok' ? `${ch.strongest_case} ${ch.how}` : <Badge kind="failed">challenge failed: {ch.error}</Badge>}
                   <div className="small muted">by {names[ch.challenger_seat] || ch.challenger_seat}{ch.substituted && ' (backup model)'}</div>
                 </td>
-                <td>{j ? <Badge kind={`status-${j.verdict}`}>{j.verdict}</Badge> : <span className="muted">no verdict</span>}</td>
-                <td className="small">{j ? `${j.rationale} ${j.evidence}`.trim() : ''}{j && j.evidence_type && <div className="muted">({j.evidence_type})</div>}</td>
+                <td>{j ? <Badge kind={`status-${j.verdict}`}>{rulingLabel(j)}</Badge> : <span className="muted">no verdict</span>}</td>
+                <td className="small">
+                  {j?.verdict === 'confirmed' && j.if_built_as_written && <div><b>What fails:</b> {j.if_built_as_written}</div>}
+                  {j ? `${j.rationale} ${j.evidence}`.trim() : ''}{j && j.evidence_type && <div className="muted">({j.evidence_type})</div>}
+                </td>
                 <td className="small">
                   {j?.sources?.length ? j.sources.map((s, i) => (
                     <div key={i}><a href={s.url} target="_blank" rel="noreferrer noopener">{s.title || s.url}</a>{!s.verified && <span className="unverified-tag"> unverified</span>}</div>
@@ -151,16 +154,39 @@ function EvidenceTab({ rnd, session, names }) {
   );
 }
 
+/** Is the chairman's revision still the author's idea? Checked by another model. */
+function ScopeCheck({ rnd, proposal }) {
+  if (!proposal) return null;
+  if (!rnd.scope) return <p className="small muted">Nobody checked whether v{proposal.version} is still your idea.</p>;
+  const same = rnd.scope.scope === 'same_idea';
+  return (
+    <p className="small">
+      <Badge kind={same ? 'new' : 'failed'}>{same ? 'still your idea' : `not adopted: ${rnd.scope.scope.replace('_', ' ')}`}</Badge>{' '}
+      {rnd.scope.difference}
+    </p>
+  );
+}
+
 function ChairmanTab({ rnd, session }) {
   const syn = rnd.synthesis;
   if (!syn) return <p className="muted">{rnd.synthesis_call?.error ? `Chairman failed: ${rnd.synthesis_call.error}` : 'No synthesis yet.'}</p>;
   const proposal = session.proposals.find((p) => p.round_created === rnd.number);
   return (
     <div className="chairman">
+      <h5>{rnd.proposal_version === 1 ? 'Verdict on your idea' : `Verdict on the council's version (v${rnd.proposal_version})`}</h5>
       <div className={`verdict verdict-${syn.verdict}`}>
         {syn.verdict.toUpperCase()} <small>confidence {syn.confidence.toFixed(2)}</small>
       </div>
       <p>{syn.verdict_rationale}</p>
+      {rnd.proposal_version !== 1 && syn.idea_verdict && (
+        <>
+          <h5>Verdict on your idea</h5>
+          <div className={`verdict verdict-${syn.idea_verdict}`}>
+            {syn.idea_verdict.toUpperCase()} <small>confidence {syn.idea_confidence.toFixed(2)}</small>
+          </div>
+          <p>{syn.idea_rationale}</p>
+        </>
+      )}
       {rnd.synthesis_call?.substituted && <Badge kind="subst">chairman backup model used</Badge>}
       <h5>Top risks</h5>
       <ul>{syn.top_risks.map((r, i) => <li key={i}><b>{r.label}</b> [{r.status}] {r.risk} <span className="muted small">{r.evidence}</span></li>)}</ul>
@@ -175,7 +201,14 @@ function ChairmanTab({ rnd, session }) {
       {proposal && (
         <>
           <h5>Revised proposal v{proposal.version} ({proposal.decision})</h5>
+          <ScopeCheck rnd={rnd} proposal={proposal} />
           <p className="proposal-text">{proposal.text}</p>
+        </>
+      )}
+      {syn.other_directions.length > 0 && (
+        <>
+          <h5>Other directions (your decision)</h5>
+          <ul>{syn.other_directions.map((d) => <li key={d}>{d}</li>)}</ul>
         </>
       )}
       {syn.questions_for_user.length > 0 && (

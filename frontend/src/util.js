@@ -19,6 +19,11 @@ export const VERIFY_LABEL = {
   unverified: 'unverified',
 };
 
+/** A ruling in words. The verdict "suggestion" also covers details the author can simply add. */
+export function rulingLabel(judgment) {
+  return judgment.finding === 'missing_detail' ? 'missing detail' : judgment.verdict;
+}
+
 /** Money spent, in words that say how sure the figure is (same wording as the report). */
 export function spentText(session) {
   const usd = (x) => '$' + x.toFixed(4);

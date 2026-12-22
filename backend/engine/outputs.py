@@ -11,6 +11,7 @@ Severity = Literal["low", "medium", "high", "fatal"]
 PointType = Literal["risk", "opportunity", "alternative", "question"]
 EvidenceType = Literal["reasoning", "calculation", "source", "experiment"]
 ChangeKind = Literal["idea", "verdict", "goal", "target_user", "core_plan", "one_part", "detail", "nothing"]
+Finding = Literal["flaw", "missing_detail", "suggestion", "false", "undecided"]
 SEVERITY_RANK = {"low": 0, "medium": 1, "high": 2, "fatal": 3}
 
 _SYNONYMS: dict[str, dict[str, str]] = {
@@ -23,6 +24,10 @@ _SYNONYMS: dict[str, dict[str, str]] = {
                       "math": "calculation", "arithmetic": "calculation", "estimate": "calculation",
                       "citation": "source", "reference": "source", "web": "source", "data": "source",
                       "test": "experiment", "user test": "experiment"},
+    # "confirmed" is left out on purpose: a flaw has to be called one.
+    "finding": {"refuted": "false", "wrong": "false", "unresolved": "undecided", "unknown": "undecided",
+                "unclear": "undecided", "missing": "missing_detail", "omission": "missing_detail",
+                "detail": "missing_detail", "improvement": "suggestion", "alternative": "suggestion"},
 }
 
 
@@ -223,24 +228,17 @@ class ChallengeOut(BaseModel):
 
 class Judgment(BaseModel):
     label: str
-    verdict: Literal["confirmed", "refuted", "unresolved"]
-    rationale: str = ""
+    if_built_as_written: str = ""  # this and the evidence are asked first, so the finding has to match them
     evidence_type: EvidenceType = "reasoning"
     evidence: str = ""
+    finding: Finding | None = None  # evidence.ruling() turns it into a verdict; None = unusable
+    rationale: str = ""
     sources: list[Source] = Field(default_factory=list)
     what_would_settle_it: str = ""
     settleable_by_desk_research: bool = False
 
-    @field_validator("verdict", mode="before")
-    @classmethod
-    def _v(cls, v):
-        s = str(v).lower()
-        if s.startswith("confirm") or s in ("true", "valid", "upheld"):
-            return "confirmed"
-        if s.startswith("refut") or s in ("false", "rejected", "disproved"):
-            return "refuted"
-        return "unresolved"
-
+    _f = field_validator("finding", mode="before")(lambda cls, v: _norm_enum(
+        "finding", re.sub(r"[\s-]+", "_", str("" if v is None else v).strip()), get_args(Finding), "") or None)
     _e = field_validator("evidence_type", mode="before")(
         lambda cls, v: _norm_enum("evidence_type", v, ("reasoning", "calculation", "source", "experiment"), "reasoning")
     )

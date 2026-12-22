@@ -100,7 +100,8 @@ def check_exhausted(s: Session, stop: StopRule, max_attempts: int) -> tuple[bool
     if raised:
         rulings = Counter(j.verdict for r in last for j in r.judgments)
         what = (f"{span} raised {raised} new point(s) of severity >= {bar}, but the evidence pass confirmed none "
-                f"({rulings.total()} tested: {rulings['refuted']} refuted, {rulings['unresolved']} unresolved)")
+                f"({rulings.total()} tested: {rulings['refuted']} refuted, {rulings['unresolved']} unresolved, "
+                f"{rulings['suggestion']} suggestion(s) or missing detail(s))")
     else:
         what = f"{span} produced 0 new points of severity >= {bar}"
     rest = (f"{len(unchecked)} high/fatal point(s) were NOT checked, so they may still be right: "

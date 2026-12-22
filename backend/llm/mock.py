@@ -150,9 +150,11 @@ class MockLLM:
                     "conditions": "Works where OSM coverage is good.", "confidence_it_can_be_done": 0.6}
         if stage == "judge":
             labels = sorted(set(re.findall(r"\[(Y\d+)\]", text)))
-            verdicts = ["confirmed", "refuted", "unresolved"]
+            findings = ["flaw", "false", "undecided", "suggestion", "missing_detail"]
+            fails = ["The first users find an empty map and leave.", "nothing", "Unknown.", "nothing", "nothing"]
             return {"judgments": [
-                {"label": lb, "verdict": verdicts[i % 3], "rationale": "Weighed objection vs challenge.",
+                {"label": lb, "if_built_as_written": fails[i % 5], "finding": findings[i % 5],
+                 "rationale": "Weighed objection vs challenge.",
                  "evidence_type": "reasoning", "evidence": "Step 1 ... Step 2 ...",
                  "what_would_settle_it": "Interview 10 target users.", "settleable_by_desk_research": False}
                 for i, lb in enumerate(labels)]}

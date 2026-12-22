@@ -196,6 +196,9 @@ async def run(args: argparse.Namespace) -> int:
     path = out_dir / f"{dt.date.today().isoformat()}-{slugify(name)}{'-demo' if s.mock else ''}.md"
     path.write_text(render_report(s), encoding="utf-8")
     _out(f"\nResult: {s.state} - {s.stop_evidence or s.error or s.stop_reason}")
+    for what, v in (("your idea", s.idea_verdict), ("the council's version", s.plan_verdict)):
+        if v:
+            _out(f"Verdict on {what} (v{v.version}): {v.verdict.upper()} ({v.confidence:.2f}, round {v.round})")
     _out(f"Calls: {s.calls_used} · failures: {s.failures} · substitutions: {s.substitutions} · "
          f"cost: {spent_text(s.cost_usd, s.cost_estimated_usd)}")
     _out(f"REPORT: {path}")

@@ -50,7 +50,7 @@ class Point(PointDraft):
     rank_votes: int = 0
     duplicate_votes: int = 0
     weak_evidence_votes: int = 0
-    status: Literal["open", "confirmed", "refuted", "unresolved"] = "open"
+    status: Literal["open", "confirmed", "refuted", "unresolved", "suggestion"] = "open"
     evidence_attempts: int = 0
     challenge: str = ""
     judgment: str = ""
@@ -103,6 +103,7 @@ class ChallengeRecord(BaseModel):
 
 class JudgmentRecord(Judgment):
     point_id: str
+    verdict: Literal["confirmed", "refuted", "unresolved", "suggestion"]
 
 
 class NoveltyDecision(BaseModel):
@@ -160,10 +161,11 @@ class Direction(BaseModel):
     text: str
 
 
-class IdeaVerdict(BaseModel):
-    """The council's latest verdict on the author's own idea (v1), not on its own version of it."""
+class VerdictOn(BaseModel):
+    """A chairman's verdict together with the proposal version it is about."""
 
     round: int
+    version: int
     verdict: Verdict
     confidence: float
     rationale: str
@@ -216,16 +218,41 @@ class Session(BaseModel):
 
     @computed_field  # type: ignore[prop-decorator]
     @property
-    def idea_verdict(self) -> IdeaVerdict | None:
+    def idea_verdict(self) -> VerdictOn | None:
+        """The latest verdict on the author's own idea (v1)."""
         for r in reversed(self.rounds):
             syn = r.synthesis
             if syn and r.proposal_version == 1:
-                return IdeaVerdict(round=r.number, verdict=syn.verdict, confidence=syn.confidence,
-                                   rationale=syn.verdict_rationale)
+                return VerdictOn(round=r.number, version=1, verdict=syn.verdict, confidence=syn.confidence,
+                                 rationale=syn.verdict_rationale)
             if syn and syn.idea_verdict:
-                return IdeaVerdict(round=r.number, verdict=syn.idea_verdict, confidence=syn.idea_confidence,
-                                   rationale=syn.idea_rationale)
+                return VerdictOn(round=r.number, version=1, verdict=syn.idea_verdict, confidence=syn.idea_confidence,
+                                 rationale=syn.idea_rationale)
         return None
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def plan_verdict(self) -> VerdictOn | None:
+        """The latest verdict, when it is about the council's version of the idea (v2 or later)."""
+        r = next((r for r in reversed(self.rounds) if r.synthesis), None)
+        if r is None or r.synthesis is None or r.proposal_version == 1:
+            return None
+        return VerdictOn(round=r.number, version=r.proposal_version, verdict=r.synthesis.verdict,
+                         confidence=r.synthesis.confidence, rationale=r.synthesis.verdict_rationale)
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def proposal_notes(self) -> list[str]:
+        """What to know about the current proposal before relying on it."""
+        cur = self.current_proposal()
+        if cur is None or cur.version == 1:
+            return []
+        notes = []
+        if all(r.proposal_version != cur.version for r in self.rounds):
+            notes.append(f"v{cur.version} was written at the end of round {cur.round_created}: no critic has checked it yet.")
+        if not any(r.number == cur.round_created and r.scope for r in self.rounds):
+            notes.append(f"Nobody checked whether v{cur.version} is still your idea.")
+        return notes
 
     def current_proposal(self) -> Proposal | None:
         accepted = [p for p in self.proposals if p.decision != "rejected"]

@@ -134,8 +134,8 @@ def test_an_unresolved_point_that_research_could_settle_still_blocks():
     assert not done and "P501" in why
 
 
-def test_the_researcher_judges_the_proposal_as_written():
-    """The stop rule trusts 'confirmed', so a true but fixable objection must not be ruled refuted."""
-    text = prompts.judge(_session([]), 4, [("Y01", Point(id="P001", round=4, seat_id="s", claim="c"), "fix it")], False)[1]["content"]
-    assert prompts.RULINGS in text and "the challenge wins" not in text
-    assert "confirmed when the challenge offers a good fix" in prompts.RULINGS
+def test_suggestions_and_missing_details_never_keep_the_council_going():
+    s = _late({"P401": ("high", "suggestion")}, {"P501": ("fatal", "suggestion"), "P502": ("high", "refuted")})
+    done, why = ex(s)
+    assert done and "3 tested: 1 refuted, 0 unresolved, 2 suggestion(s) or missing detail(s)" in why
+    assert "NOT checked" not in why  # they were checked

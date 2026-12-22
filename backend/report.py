@@ -10,7 +10,7 @@ from collections import Counter
 
 from .costs import spent_text
 from .engine.loop import unchecked_points
-from .engine.schemas import SEVERITY_RANK, Point, Session
+from .engine.schemas import SEVERITY_RANK, Point, Session, VerdictOn
 
 STATE_TEXT = {
     "exhausted": "Exhausted: the council ran out of new points that hold up",
@@ -35,12 +35,19 @@ def _esc(text: str) -> str:
     return (text or "").replace("|", "\\|").replace("\n", " ").strip()
 
 
-def _point_block(p: Point) -> str:
+def _verdict(title: str, v: VerdictOn | None) -> list[str]:
+    return [f"## {title}", "", f"**{v.verdict.upper()}** (confidence {v.confidence:.2f}, round {v.round}). {v.rationale}",
+            ""] if v else []
+
+
+def _point_block(p: Point, ruled: dict[str, tuple[int, str]]) -> str:
+    """ruled: point id -> (proposal version it was judged on, the ruling in words)."""
+    version, status = ruled.get(p.id, (0, p.status))
     lines = [
         f"- **{p.id}** · {p.type} · severity **{p.severity}**"
         + (f" (critic said {p.claimed_severity})" if p.claimed_severity else "")
         + f" · confidence {p.confidence:.2f} · "
-        f"status **{p.status}** · evidence: {VERIFY_TEXT[p.verification]}",
+        f"status **{status}**{f' (judged on v{version})' if version else ''} · evidence: {VERIFY_TEXT[p.verification]}",
         f"  - Claim: {p.claim}",
     ]
     if p.reasoning:
@@ -71,6 +78,7 @@ def render_report(s: Session) -> str:
     accepted = s.accepted_points()
     confirmed = _sorted([p for p in accepted if p.status == "confirmed"])
     refuted = _sorted([p for p in accepted if p.status == "refuted"])
+    suggestions = _sorted([p for p in accepted if p.status == "suggestion"])
     real_world = _sorted([p for p in accepted if p.needs_real_world_data])
     unchecked = _sorted(unchecked_points(s))
     open_left = _sorted([p for p in accepted if p.status == "unresolved" and not p.needs_real_world_data
@@ -78,6 +86,12 @@ def render_report(s: Session) -> str:
     last_syn = next((r.synthesis for r in reversed(s.rounds) if r.synthesis), None)
     final = s.current_proposal()
     first = s.proposals[0] if s.proposals else None
+    ruled = {j.point_id: (r.proposal_version, "missing detail" if j.finding == "missing_detail" else j.verdict)
+             for r in s.rounds for j in r.judgments}
+
+    def blocks(points: list[Point]) -> list[str]:
+        return [_point_block(p, ruled) for p in points]
+
     out: list[str] = [f"# Idea Council report: {s.title}", ""]
 
     out += [f"**Result:** {STATE_TEXT.get(s.state, s.state)}.", ""]
@@ -91,13 +105,20 @@ def render_report(s: Session) -> str:
         "",
     ]
     out += [f"> Note: {w}\n" for w in s.warnings]
-    if last_syn:
-        out += ["## Verdict", "",
-                f"**{last_syn.verdict.upper()}** (confidence {last_syn.confidence:.2f}). {last_syn.verdict_rationale}", ""]
+    out += _verdict("Verdict on your idea", s.idea_verdict)
+    if s.plan_verdict:
+        out += _verdict(f"Verdict on the council's version (v{s.plan_verdict.version})", s.plan_verdict)
 
-    out += ["## Final proposal" + (f" (v{final.version})" if final else ""), "", final.text if final else s.idea_neutral, ""]
+    out += ["## Final proposal" + (f" (v{final.version})" if final else ""), ""] + [f"> {n}\n" for n in s.proposal_notes]
+    out += [final.text if final else s.idea_neutral, ""]
     if first and final and final.version != first.version:
-        out += [f"Original framing (v1): {first.text}", ""]
+        out += [f"Your idea, in the council's neutral words (v1): {first.text}", ""]
+    if s.other_directions:
+        out += ["## Other directions (your decision)", "", "The council also sees these. Each is another product, user or "
+                "business, so it stayed with your idea. To follow one, start a new run with it as the idea.", ""]
+        out += [f"- {d.text} (round {d.round})" for d in s.other_directions] + [""]
+    if s.open_questions:
+        out += ["## Questions for you", ""] + [f"{n}. {q}" for n, q in enumerate(s.open_questions, 1)] + [""]
 
     out += ["## What was examined", ""]
     rows = ["| Round | Proposal | Candidate points | New points | New at or above the bar | Duplicates removed | Challenges | Calls | Status |",
@@ -110,32 +131,37 @@ def render_report(s: Session) -> str:
     types = Counter(p.type for p in accepted)
     out += [f"{len(accepted)} distinct points accepted: " + ", ".join(f"{n} {t}" for t, n in types.most_common()) + ".", ""]
 
-    out += ["## Top risks (confirmed first)", ""]
-    risky = confirmed + [p for p in _sorted(accepted) if p.status != "confirmed" and p.status != "refuted"
+    out += ["## Top risks (confirmed first)", "", "Confirmed = the evidence pass found that something fails if that version is "
+            "built as written. A later version may already answer it.", ""]
+    risky = confirmed + [p for p in _sorted(accepted) if p.status in ("open", "unresolved")
                          and p.type in ("risk", "question") and SEVERITY_RANK[p.severity] >= 2]
-    out += [_point_block(p) for p in risky[:10]] or ["(none)"]
+    out += blocks(risky[:10]) or ["(none)"]
     out += [""]
 
     if last_syn and last_syn.strongest_case:
         out += ["## Strongest case for the idea", "", last_syn.strongest_case, ""]
 
+    if suggestions:
+        out += ["## Suggestions and missing details (not flaws)", "", "The evidence pass found that the plan works without these. "
+                "Take what helps.", ""] + blocks(suggestions) + [""]
+
     out += ["## What was tried: refuted objections", ""]
-    out += [_point_block(p) for p in refuted] or ["(none were refuted)"]
+    out += blocks(refuted) or ["(none were refuted)"]
     out += [""]
 
     out += ["## What remains unresolved, and why", ""]
     if real_world:
         out += ["Needs real-world data (desk research cannot settle these; run the cheapest test):", ""]
-        out += [_point_block(p) for p in real_world]
+        out += blocks(real_world)
         out += [""]
     if open_left:
         out += ["Tested but unresolved (more desk research could settle these; web search may be off):", ""]
-        out += [_point_block(p) for p in open_left]
+        out += blocks(open_left)
         out += [""]
     if unchecked:
         out += [f"**Not checked** ({len(unchecked)}): the evidence pass tests only a few points per round and gave no "
                 "ruling on these. They may be right; read them before you decide:", ""]
-        out += [_point_block(p) for p in unchecked]
+        out += blocks(unchecked)
         out += [""]
     if not real_world and not open_left and not unchecked:
         out += ["(nothing high-severity left open)", ""]
@@ -145,12 +171,11 @@ def render_report(s: Session) -> str:
     out += [f"| {i.id} | {i.kind} | {i.status} | {_esc(i.text)} | {_esc(i.note)} |" for i in s.ledger.items]
     out += [""]
 
-    if s.open_questions:
-        out += ["## Questions for you", ""] + [f"{n}. {q}" for n, q in enumerate(s.open_questions, 1)] + [""]
-
     out += ["## Proposal history", ""]
     for p in s.proposals:
         out += [f"### v{p.version} (round {p.round_created}, {p.decision})", ""]
+        if p.scope_note:
+            out += [f"Not adopted, because it is no longer your idea: {p.scope_note}", ""]
         if p.change_summary:
             out += [f"- {c}" for c in p.change_summary] + [""]
         if p.diff:
@@ -162,7 +187,7 @@ def render_report(s: Session) -> str:
     for r in s.rounds:
         pts = _sorted([s.points[pid] for pid in r.new_point_ids])
         if pts:
-            out += [f"### Round {r.number}", ""] + [_point_block(p) for p in pts] + [""]
+            out += [f"### Round {r.number}", ""] + blocks(pts) + [""]
         if r.notes:
             out += [f"Notes for round {r.number}:", ""] + [f"- {n}" for n in r.notes] + [""]
 

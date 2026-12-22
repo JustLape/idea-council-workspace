@@ -23,19 +23,22 @@ macOS/Linux: `./start.sh`. Everything listens on 127.0.0.1 only.
 | Step | Who | What |
 |---|---|---|
 | R0 (once) | Chairman | Rewrites your idea in the neutral third person, so models don't flatter "you". Builds the **Idea Ledger**: claims C1…, assumptions A1… |
-| R1 critique | Every seat, in parallel | 3–6 points each. Each point has a type, claim, reasoning, severity, confidence, targets, evidence and the cheapest test. Each seat has its own role (Skeptic, Target user, Engineer, …) |
+| R1 critique | Every seat, in parallel | 2–5 points each. Each point has a type, claim, reasoning, severity, confidence, targets, evidence and the cheapest test. Each seat has its own role (Skeptic, Target user, Engineer, …) |
 | R2 peer review | Every seat | Sees the points under anonymous, shuffled labels (`X01…`; works for any count). Ranks them by specificity × severity × checkability, marks duplicates and weak evidence, and adds at most 2 new points |
 | Novelty | Code + Researcher | Removes rephrasings of earlier points: first by word overlap, then by peer duplicate votes, then by one judge call. The same call grades each point without seeing the critic's own severity: it names what changes if the point is true (the idea, verdict, goal, target user, core plan, one part, a detail), and the code turns that into a severity; the **lower** of the two counts |
-| R3 evidence | Another seat + Researcher | For high, fatal and "impossible" claims, a different seat argues the strongest case that the claim is wrong. The researcher then rules **confirmed / refuted / unresolved** and says what would settle it |
-| R4 chairman | Chairman | Gives a **kill / pivot / pursue** verdict with confidence, the top risks (confirmed first), the strongest case, the refuted objections, ledger updates, revised proposal v(n+1) with a diff, and at most 5 questions for you |
+| R3 evidence | Another seat + Researcher | For high, fatal and "impossible" claims (risks first), a different seat argues the strongest case that the claim is wrong. The researcher then writes what concretely fails if the proposal is built as written, what shows it, and what kind of finding it is. The code turns that into the ruling: a flaw is **confirmed**, a wrong objection is **refuted**, an outside fact nobody can show is **unresolved**, and another way or a missing detail is a **suggestion** |
+| R4 chairman | Chairman | Gives a **kill / pivot / pursue** verdict on the current proposal and, from v2 on, a separate one on **your own idea**. Also the top risks (confirmed first), the strongest case, the refuted objections, ledger updates, revised proposal v(n+1) with a diff, and at most 5 questions for you |
+| Scope check | Researcher | Compares each revision with your own idea (v1) and what you added since. Smaller, simpler or cheaper is fine. If it serves other users or became another product, it is **not adopted**: the plan stays as it was, and the other direction becomes a question to you |
 
-The next round critiques the revised proposal, with the full ledger and earlier points in view. They are trimmed when large; high and fatal points are always kept.
+The next round critiques the revised proposal, with your own idea, the full ledger and earlier points in view. They are trimmed when large; high and fatal points are always kept.
+
+**Two verdicts.** The report opens with the verdict on your idea, then the one on the council's version of it. In the run of 2026-12-22 the council had turned a map for athletes into an inspection service for cities, and the only verdict on top was a KILL of that plan. The scope check and the separate verdict are the answer to that. The report also says when no critic has seen the final version yet, or when the scope check failed.
 
 **Stop rule.** The council stops as "exhausted" when both of these hold:
 - 2 rounds in a row were quiet. In rounds 1–3, quiet means no new point at or above the severity bar. From round 4 on, it means the evidence pass **confirmed** no point at or above the bar;
 - no high or fatal point is left that desk research could still settle.
 
-From round 4 on, new objections alone do not keep the council going, because critics never run out of them. "Confirmed" means true of the proposal **as written**, even if a fix exists: the chairman then has to put the fix in. (In the real runs of 2026-12-21 the researcher often ruled "refuted" when the objection was right but fixable, so rulings from those runs understate the problems.) A round whose serious points got no ruling (a failed call, for example) never counts as quiet. The pass tests at most 4 points per round, so serious points can be left over: the stop reason and the report name them as **not checked**. They may be right, so read them.
+From round 4 on, new objections alone do not keep the council going, because critics never run out of them. "Confirmed" means something fails if the proposal is built **as written**, even if a fix exists: the chairman then has to put the fix in. "The proposal does not mention X" is not enough, and suggestions never count. (Rulings of the first three real runs say little: on 2026-12-21 the researcher often ruled "refuted" when the objection was right but fixable, and on 2026-12-22 it confirmed 24 of 24, most of them because the proposal did not mention a critic's idea.) Without web search an unresolved point is not judged a second time, because there is nothing new to go on. A round whose serious points got no ruling (a failed call, for example) never counts as quiet. The pass tests at most 4 points per round, so serious points can be left over: the stop reason and the report name them as **not checked**. They may be right, so read them.
 
 The bar is **medium** in rounds 1–3 and **high** from round 4 on (`stop.late_min_severity`, `stop.late_from_round`; set `late_min_severity: null` to keep one bar). In those late rounds the critics are asked for plan-changing points only, and the plan is **locked**: the proposal changes only if the evidence pass confirmed a high or fatal point that round, or you added new input. Otherwise the previous version stays, even if the chairman rewrites it, and the round's notes say so. Every prompt defines the scale: *fatal* = drop or rebuild the idea; *high* = changes the verdict, goal, target user or core plan; *medium* = changes one significant part; *low* = a detail to settle while building. Why: on 2026-12-21 a paid run never ran dry. Rounds 4–6 still found 15–23 "new" medium or high points each, mostly implementation details, and the proposal grew into an over-built plan. A second run showed why the bar alone was not enough: told that only high points count, the critics graded 29 of 30 round-4 points high, and the chairman kept adding features for them to attack. Hence the independent grade and the lock. If the grader fails or skips a point, the critic's severity counts, so a failed call never makes a round look quiet. A lowered point shows both grades.
 
@@ -54,9 +57,9 @@ It also stops on:
 
 | Config | Seats | Round 1 (expected, worst case) | Later rounds | To reach "exhausted" (≥ 3 rounds) |
 |---|---|---|---|---|
-| `lean` | 4 (4 families) | ~14 (32) | ~13 | **~40** |
-| `council` | 5 (5 families) | ~17 (40) | ~16 | **~49** |
-| `mixed` | 7 (7 families) | ~22 (50) | ~21 | ~64 |
+| `lean` | 4 (4 families) | ~15 (34) | ~14 | **~43** |
+| `council` | 5 (5 families) | ~18 (42) | ~17 | **~52** |
+| `mixed` | 7 (7 families) | ~23 (52) | ~22 | ~67 |
 
 **Round 1, expected, for the full council (5 seats):**
 
@@ -69,6 +72,7 @@ It also stops on:
 | 3 | challenges |
 | 1 | researcher |
 | 1 | chairman |
+| 1 | scope check (only when the proposal changed) |
 
 **Worst case** adds a retry, a backup model and a JSON-repair call per step. The UI shows the estimate before you start, and `--dry-run` prints it.
 
@@ -76,7 +80,7 @@ It also stops on:
 
 - **Free models (`:free`) cost $0.** They are limited to **20 requests/minute**, and to **50 requests/day** if the account has bought less than $10 of credits ever, or **1000/day** after a one-time purchase of at least $10.
   - On 50/day, the `lean` council fits one full run a day.
-  - With 1000/day, the full 5-seat council can do ~20 runs a day.
+  - With 1000/day, the full 5-seat council can do ~19 runs a day.
   - The credits are not used up by free models. A **$10 top-up is the best value** if you use this regularly: it buys the higher daily limit, not usage.
 - The app reads OpenRouter's own count (`GET /api/v1/key`). The sidebar meter and the pre-run warning use it, and a run that would not fit asks for confirmation.
   - If OpenRouter answers "daily quota used up" mid-run, the session stops cleanly with reason **budget**, without retrying. **Resume** continues it the next day (UTC).
@@ -84,8 +88,9 @@ It also stops on:
   - Turning it on (`web_search.enabled: true` in a config) lets the researcher fetch sources. Only URLs that come back from the search are marked `verified`.
   - Ask yourself whether it is worth it. Expect ≤ 1 search per round.
 - **Paid council (`paid`, optional).** On 2026-12-21 the shared free endpoints refused most requests ("busy upstream", "degraded") or timed out, so a full free run could take hours or fail. `config/paid.yaml` uses cheap paid models instead: 7 seats from 7 families, a Qwen chairman and a MiniMax researcher (8 families seen by the user's idea, 9 in all).
-  - Expected cost (live prices, rough: ~15.5k prompt + 5.5k output tokens per call, the averages of the first real paid run): ~$0.23 for round 1, ~$0.19 per later round, **~$0.61 for a full run to exhaustion**. A run that does not settle costs more, up to the cap.
-  - **Hard cap: `max_cost_per_session_usd: 1.00`.** The run stops cleanly with reason *budget* when it is reached. Each call's cost comes from OpenRouter's own `usage.cost` when reported, otherwise tokens × live price.
+  - Expected cost (live prices, rough: ~15.5k prompt + 5.5k output tokens per call, the averages of the first real paid run): ~$0.24 for round 1, ~$0.20 per later round, **~$0.64 for a full run to exhaustion**. A run that does not settle costs more, up to the cap.
+  - **Hard cap: `max_cost_per_session_usd: 1.00`.** Before each call the app sets aside the most that call can cost (longest answer, dearest host) and stops with reason *budget* if that might not fit. So a run can end a little below the cap: from about $0.81 with `audited`.
+  - **What counts.** Every paid call, including answers that were cut off or unusable. The cost comes from OpenRouter's own `usage.cost` when reported, otherwise tokens × live price. A call that timed out is billed but reports no cost, so its highest possible price counts until OpenRouter's own counter shows the real sum; such figures say "at most" or "≤". After every round the app compares itself with that counter, and says so if it had missed something.
   - It never starts by accident: the UI shows the estimate and asks **Spend up to $1.00 and start**; the CLI needs `--allow-paid`.
   - Spent money is shown in the session header, the CLI summary and the report.
 - Free model lists change. Before a run, click **Check models are available** in the UI, or run `--check-models`. Every seat has a backup model, and when it is used, it is shown as a substitution.
@@ -123,7 +128,7 @@ uv run python -m backend.audition --config paid --session <session-id> --allow-p
 - `--reuse data/auditions/<file>.json` keeps the successful answers of an earlier audition (no new calls for them), asks only the missing models, and judges everything again.
 - One idea and one answer per model is a small sample: trust clear gaps, not small ones.
 - **First audition (2026-12-21, `paid` models, pull-up bar idea, $1.32 in all; judging was $0.87 of it).** Qwen4 Max scored best in most seats; the cheap MiniMax M3.1 Flash and Qwen4 35B were close behind; Gemini 3.1 Flash-Lite and GLM-5.3 Flash were weakest. With one family per seat the result is `config/audited.yaml`: skeptic GLM-5.3, target user Qwen4 Max, engineer GPT-6 Luna Pro, competitor scout Mistral 5 Flash, business DeepSeek V4.1 Flash, alternatives Claude Haiku 5.5, steelman MiniMax M3.1 Flash; chairman and researcher unchanged.
-- **After its first real run (same day, $0.93, 6 rounds, not exhausted)** Qwen4 Max proved too slow for a real council: 81s median per audition answer (the others took 5–28s), and it timed out on all 4 chairman write-ups it got at the 180s limit. `audited` now seats Qwen4 35B as the target user (audition 0.88 vs 1.00, 23s), makes Nemotron 3 Ultra the chairman (it wrote all 6 write-ups of that run as backup, 58s median; the chairman role was not auditioned) and keeps Qwen4 Max only as the chairman's backup with a 300s limit. About $0.33 per run to exhaustion, $1 cap. The audition report now flags models slower than 60s.
+- **After its first real run (same day, $0.93, 6 rounds, not exhausted)** Qwen4 Max proved too slow for a real council: 81s median per audition answer (the others took 5–28s), and it timed out on all 4 chairman write-ups it got at the 180s limit. `audited` now seats Qwen4 35B as the target user (audition 0.88 vs 1.00, 23s), makes Nemotron 3 Ultra the chairman (it wrote all 6 write-ups of that run as backup, 58s median; the chairman role was not auditioned) and keeps Qwen4 Max only as the chairman's backup with a 300s limit. Estimated at ~$0.36 to exhaustion, $1 cap; a run that uses all 6 rounds costs about twice that. The audition report now flags models slower than 60s.
 
 ### More families for free: FreeLLMAPI (optional)
 
@@ -190,11 +195,12 @@ The Claude Code skill `.claude/skills/idea-council/SKILL.md` does the rest of th
 
 ## Tests
 
-`uv run pytest -q` runs 149 offline tests on a fake LLM and a fake clock. They cover:
+`uv run pytest -q` runs 197 offline tests on a fake LLM and a fake clock. They cover:
 - JSON repair;
 - labels for more than 26 items;
 - novelty dedup, independent severity grading and the late-round plan lock;
-- the stop rule;
+- the rulings of the evidence pass, the scope check, the two verdicts and the stop rule;
+- the money cap: cut-off answers, timeouts, calls running at the same time;
 - budgets, the rate limiter, retries and backoff, and backup substitution;
 - daily-quota stops;
 - API, CLI and step mode;
@@ -205,6 +211,8 @@ Frontend checks: `cd frontend; npx eslint src; npm run build`.
 ## Known limitations
 
 - **"Verified" needs paid web search.** Without it, the best a point can be is `reasoned`, and the report says so.
+- **One model rules.** The rulings and the scope check are the judgment of a single model, the Researcher. The newest instructions (2026-12-22) have only been tested with the fake LLM so far.
+- **"Confirmed" is about one version.** The report names the version a point was judged on. A later version may already answer it.
 - **Mixed free-model quality.** Free models vary in quality and can disappear. Small models sometimes give vague points; the peer review and the novelty filter catch some of this, not all.
 - **Five families max on free OpenRouter.** More need FreeLLMAPI (`mixed`). The Engineer seat (Recursive Flint, 2.5B active parameters) is the weakest model; peer review ranks weak points down.
 - **Privacy.** Free endpoints may log or train on prompts. Don't put secrets in an idea.

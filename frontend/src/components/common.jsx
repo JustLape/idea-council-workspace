@@ -9,6 +9,20 @@ export function Badge({ kind, children, title }) {
   );
 }
 
+/** A chairman's verdict (session.idea_verdict or session.plan_verdict) with the version it is about. */
+export function VerdictBlock({ title, v }) {
+  if (!v) return null;
+  return (
+    <div className="verdict-block">
+      <h4>{title}</h4>
+      <div className={`verdict verdict-${v.verdict}`}>
+        {v.verdict.toUpperCase()} <small>confidence {v.confidence.toFixed(2)} · round {v.round}</small>
+      </div>
+      <p>{v.rationale}</p>
+    </div>
+  );
+}
+
 export function Tabs({ tabs, initial = 0, small = false }) {
   const [active, setActive] = useState(initial);
   const safe = Math.min(active, tabs.length - 1);
@@ -48,7 +62,14 @@ export function PointCard({ point, seatName, showSeat = true }) {
           {p.severity}{p.claimed_severity && ` (critic: ${p.claimed_severity})`}
         </Badge>
         <Badge kind="type">{p.type}</Badge>
-        {p.status !== 'open' && <Badge kind={`status-${p.status}`}>{p.status}</Badge>}
+        {p.status !== 'open' && (
+          <Badge
+            kind={`status-${p.status}`}
+            title={p.status === 'suggestion' ? 'Not a flaw: the plan works without it' : undefined}
+          >
+            {p.status}
+          </Badge>
+        )}
         <Badge kind={`ver-${p.verification}`} title="How the claim is backed">
           {VERIFY_LABEL[p.verification] || p.verification}
         </Badge>

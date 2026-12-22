@@ -52,9 +52,11 @@ def build_inputs(c: Ctx, rnd: RoundRecord) -> tuple[str, str]:
     for j in rnd.judgments:
         p = s.points[j.point_id]
         srcs = "; ".join(f"{x.url} ({'verified' if x.verified else 'unverified'})" for x in j.sources)
+        kind = "missing detail" if j.finding == "missing_detail" else j.verdict
         ev_lines.append(
-            f"- {p.id} {j.verdict.upper()}: {p.claim}\n  challenge: {p.challenge[:300] or '(none)'}\n"
-            f"  researcher: {j.rationale[:400]}\n  settles it: {j.what_would_settle_it}"
+            f"- {p.id} {kind.upper()}: {p.claim}\n  challenge: {p.challenge[:300] or '(none)'}\n"
+            + (f"  what fails: {j.if_built_as_written[:300]}\n" if j.verdict == "confirmed" and j.if_built_as_written else "")
+            + f"  researcher: {j.rationale[:400]}\n  settles it: {j.what_would_settle_it}"
             + (f"\n  sources: {srcs}" if srcs else "")
         )
     return "\n".join(lines), "\n".join(ev_lines) or "(no points were challenged this round)"

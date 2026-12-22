@@ -2,7 +2,7 @@ import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import { api } from '../api';
 import { EMPTY_LIVE, liveReducer } from '../live';
 import { STATE_LABEL, seatNames, sortPoints, spentText } from '../util';
-import { Badge, PointCard, Tabs } from './common';
+import { Badge, PointCard, Tabs, VerdictBlock } from './common';
 import { CallsTable, LedgerPanel, LiveStatus, ProposalHistory, ReportView, StepPanel } from './Panels';
 import RoundView from './RoundView';
 
@@ -59,7 +59,7 @@ export default function SessionView({ sessionId, onChanged }) {
   const s = session;
   const names = seatNames(s);
   const running = s.running || s.state === 'running';
-  const lastSyn = [...s.rounds].reverse().find((r) => r.synthesis)?.synthesis;
+  const current = s.proposals.filter((p) => p.decision !== 'rejected').at(-1);
   const accepted = sortPoints(Object.values(s.points).filter((p) => p.novelty === 'new'));
   const act = async (fn) => {
     try {
@@ -84,7 +84,14 @@ export default function SessionView({ sessionId, onChanged }) {
         </div>
         <div className="head-actions">
           <Badge kind={`state-${s.state}`}>{STATE_LABEL[s.state] || s.state}</Badge>
-          {lastSyn && <span className={`verdict-chip verdict-${lastSyn.verdict}`}>{lastSyn.verdict}</span>}
+          {s.idea_verdict && (
+            <span className={`verdict-chip verdict-${s.idea_verdict.verdict}`} title={s.idea_verdict.rationale}>Your idea: {s.idea_verdict.verdict}</span>
+          )}
+          {s.plan_verdict && (
+            <span className={`verdict-chip verdict-${s.plan_verdict.verdict}`} title={s.plan_verdict.rationale}>
+              Council&apos;s v{s.plan_verdict.version}: {s.plan_verdict.verdict}
+            </span>
+          )}
           {running && <button className="danger" onClick={() => act(() => api.stop(s.id))}>Stop</button>}
           {!running && DONE_STATES.includes(s.state) && s.state !== 'exhausted' && (
             <button className="secondary" onClick={() => act(() => api.resume(s.id, { extra_rounds: 2 }))}>Resume (+2 rounds)</button>
@@ -115,9 +122,21 @@ export default function SessionView({ sessionId, onChanged }) {
             label: 'Overview',
             render: () => (
               <div>
-                <h4>Current proposal (v{s.proposals.at(-1)?.version ?? 1})</h4>
-                <p className="proposal-text">{s.proposals.filter((p) => p.decision !== 'rejected').at(-1)?.text || s.idea_neutral || 'Framing...'}</p>
-                {lastSyn && <p><b>Chairman:</b> {lastSyn.verdict_rationale}</p>}
+                <VerdictBlock title="Verdict on your idea" v={s.idea_verdict} />
+                <VerdictBlock title={`Verdict on the council's version (v${s.plan_verdict?.version})`} v={s.plan_verdict} />
+                <h4>Current proposal (v{current?.version ?? 1})</h4>
+                {s.proposal_notes.map((n) => <div key={n} className="warn small">{n}</div>)}
+                <p className="proposal-text">{current?.text || s.idea_neutral || 'Framing...'}</p>
+                {s.other_directions.length > 0 && (
+                  <>
+                    <h4>Other directions (your decision)</h4>
+                    <p className="small muted">
+                      Each is another product, user or business, so the council stayed with your idea. To follow one, start a new
+                      run with it as the idea.
+                    </p>
+                    <ul>{s.other_directions.map((d) => <li key={d.text}>{d.text} <span className="small muted">(round {d.round})</span></li>)}</ul>
+                  </>
+                )}
                 <h4>All accepted points ({accepted.length})</h4>
                 {accepted.map((p) => <PointCard key={p.id} point={p} seatName={names[p.seat_id]} />)}
               </div>
