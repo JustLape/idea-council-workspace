@@ -35,7 +35,9 @@ def _esc(text: str) -> str:
 
 def _point_block(p: Point) -> str:
     lines = [
-        f"- **{p.id}** · {p.type} · severity **{p.severity}** · confidence {p.confidence:.2f} · "
+        f"- **{p.id}** · {p.type} · severity **{p.severity}**"
+        + (f" (critic said {p.claimed_severity})" if p.claimed_severity else "")
+        + f" · confidence {p.confidence:.2f} · "
         f"status **{p.status}** · evidence: {VERIFY_TEXT[p.verification]}",
         f"  - Claim: {p.claim}",
     ]

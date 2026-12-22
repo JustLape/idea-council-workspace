@@ -25,7 +25,7 @@ macOS/Linux: `./start.sh`. Everything listens on 127.0.0.1 only.
 | R0 (once) | Chairman | Rewrites your idea in the neutral third person, so models don't flatter "you". Builds the **Idea Ledger**: claims C1…, assumptions A1… |
 | R1 critique | Every seat, in parallel | 3–6 points each. Each point has a type, claim, reasoning, severity, confidence, targets, evidence and the cheapest test. Each seat has its own role (Skeptic, Target user, Engineer, …) |
 | R2 peer review | Every seat | Sees the points under anonymous, shuffled labels (`X01…`; works for any count). Ranks them by specificity × severity × checkability, marks duplicates and weak evidence, and adds at most 2 new points |
-| Novelty | Code + Researcher | Removes rephrasings of earlier points: first by word overlap, then by peer duplicate votes, then by one judge call |
+| Novelty | Code + Researcher | Removes rephrasings of earlier points: first by word overlap, then by peer duplicate votes, then by one judge call. The same call grades each point's severity without seeing the critic's own grade; the **lower** of the two counts |
 | R3 evidence | Another seat + Researcher | For high, fatal and "impossible" claims, a different seat argues the strongest case that the claim is wrong. The researcher then rules **confirmed / refuted / unresolved** and says what would settle it |
 | R4 chairman | Chairman | Gives a **kill / pivot / pursue** verdict with confidence, the top risks (confirmed first), the strongest case, the refuted objections, ledger updates, revised proposal v(n+1) with a diff, and at most 5 questions for you |
 
@@ -35,7 +35,7 @@ The next round critiques the revised proposal, with the full ledger and earlier 
 - 2 rounds in a row produced no new point at or above the round's severity bar;
 - no high or fatal point is left that desk research could still settle.
 
-The bar is **medium** in rounds 1–3 and **high** from round 4 on (`stop.late_min_severity`, `stop.late_from_round`; set `late_min_severity: null` to keep one bar). In those late rounds the critics are asked for plan-changing points only, and the chairman may not grow the proposal to answer small details: they go into a short "Build notes" list. Every prompt defines the scale: *fatal* = drop or rebuild the idea; *high* = changes the verdict, goal, target user or core plan; *medium* = changes one significant part; *low* = a detail to settle while building. Why: on 2026-12-21 a paid run never ran dry. Rounds 4–6 still found 15–23 "new" medium or high points each, mostly implementation details, and the proposal grew into an over-built plan.
+The bar is **medium** in rounds 1–3 and **high** from round 4 on (`stop.late_min_severity`, `stop.late_from_round`; set `late_min_severity: null` to keep one bar). In those late rounds the critics are asked for plan-changing points only, and the plan is **locked**: the proposal changes only if the evidence pass confirmed a high or fatal point that round, or you added new input. Otherwise the previous version stays, even if the chairman rewrites it, and the round's notes say so. Every prompt defines the scale: *fatal* = drop or rebuild the idea; *high* = changes the verdict, goal, target user or core plan; *medium* = changes one significant part; *low* = a detail to settle while building. Why: on 2026-12-21 a paid run never ran dry. Rounds 4–6 still found 15–23 "new" medium or high points each, mostly implementation details, and the proposal grew into an over-built plan. A second run showed why the bar alone was not enough: told that only high points count, the critics graded 29 of 30 round-4 points high, and the chairman kept adding features for them to attack. Hence the independent grade and the lock. If the grader fails or skips a point, the critic's severity counts, so a failed call never makes a round look quiet. A lowered point shows both grades.
 
 Points that need real-world data are listed with their cheapest test instead.
 
@@ -188,10 +188,10 @@ The Claude Code skill `.claude/skills/idea-council/SKILL.md` does the rest of th
 
 ## Tests
 
-`uv run pytest -q` runs 129 offline tests on a fake LLM and a fake clock. They cover:
+`uv run pytest -q` runs 143 offline tests on a fake LLM and a fake clock. They cover:
 - JSON repair;
 - labels for more than 26 items;
-- novelty dedup;
+- novelty dedup, independent severity grading and the late-round plan lock;
 - the stop rule;
 - budgets, the rate limiter, retries and backoff, and backup substitution;
 - daily-quota stops;

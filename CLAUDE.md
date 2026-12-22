@@ -28,9 +28,9 @@ show it has run out of new, useful points, or when a budget runs out. User docs:
 | `backend/llm/mock.py` | Deterministic fake LLM, used by tests and demo mode |
 | `backend/engine/schemas.py` | Model output schemas (lenient) and stored state (`Session`, `Point`, `Ledger`, `RoundRecord`, `Proposal`) |
 | `backend/engine/critique.py` | R0 framing (neutral third person plus ledger), R1 parallel critique, R2 anonymous peer review |
-| `backend/engine/novelty.py` | Lexical dedup, then peer votes, then one LLM judge call. Sets `new_medium_plus` per round |
+| `backend/engine/novelty.py` | Lexical dedup, then peer votes, then one LLM judge call, which also grades severity (the critic's grade is hidden; the lower counts; `claimed_severity` keeps the original). Sets `new_medium_plus` per round |
 | `backend/engine/evidence.py` | R3: impossibility challenge by another seat, then the researcher's verdicts. Web search only when enabled; it is paid |
-| `backend/engine/synthesis.py` | R4: chairman verdict, ledger updates and proposal v(n+1) with a diff. User facts and evidence rulings cannot be overridden |
+| `backend/engine/synthesis.py` | R4: chairman verdict, ledger updates and proposal v(n+1) with a diff. `plan_unlockers`: from `late_from_round` on the proposal changes only for confirmed points at the bar or new author input. User facts and evidence rulings cannot be overridden |
 | `backend/engine/loop.py` | Round loop, stop rule (`check_exhausted`), step mode, user input |
 | `backend/manager.py` | Background runs (one at a time), preflight budget, usage report, interrupted and resume |
 | `backend/store.py`, `bus.py` | Session JSON in `data/sessions/` (atomic, UUID-validated). Event bus with replay, used for SSE |

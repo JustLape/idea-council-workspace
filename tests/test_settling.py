@@ -59,9 +59,9 @@ def test_prompts_define_severity_and_narrow_late_rounds(make_ctx):
     assert prompts.LATE_ROUND not in early and prompts.LATE_ROUND in late
     assert prompts.LATE_ROUND in prompts.review(s, 4, "role", [], late=True)[1]["content"]
     syn_early = prompts.synthesis(s, 2, "", "")[1]["content"]
-    syn_late = prompts.synthesis(s, 4, "", "", late=True)[1]["content"]
-    assert "Build notes" in syn_early and "late round" not in syn_early
-    assert "This is a late round" in syn_late
+    syn_late = prompts.synthesis(s, 4, "", "", plan_lock=["P009"])[1]["content"]
+    assert "Build notes" in syn_early and "PLAN LOCK" not in syn_early
+    assert "PLAN LOCK" in syn_late and "P009" in syn_late
 
 
 async def test_late_flag_reaches_the_models(make_ctx):

@@ -36,6 +36,8 @@ LATE_ROUND = ("This is a late round and the proposal is already detailed. Raise 
               "high or fatal on the scale above. Do not raise implementation details and do not propose "
               "extra services, infrastructure or settings. ")
 
+UNCHANGED = "UNCHANGED"  # what the chairman returns instead of a proposal when the plan is locked
+
 FRAMING_EXAMPLE = """{
   "title": "3-6 word title",
   "neutral_idea": "A student proposes ... (third person, neutral, complete)",
@@ -56,7 +58,7 @@ REVIEW_EXAMPLE = """{
 
 NOVELTY_EXAMPLE = """{
   "judgments": [
-    {"label": "N01", "verdict": "new | duplicate", "duplicate_of": "P004 or N02 or null", "reason": "what is materially new, or what it repeats"}
+    {"label": "N01", "verdict": "new | duplicate", "duplicate_of": "P004 or N02 or null", "reason": "what is materially new, or what it repeats", "what_changes": "what in the plan or verdict changes if this is true", "severity": "low | medium | high | fatal"}
   ]
 }"""
 
@@ -227,21 +229,28 @@ def review(s: Session, round_no: int, role_prompt: str, labelled: list[tuple[str
     ]
 
 
-def novelty(prior: list[Point], candidates: list[tuple[str, Point, list[Point]]]) -> list[dict]:
+def novelty(s: Session, prior: list[Point], candidates: list[tuple[str, Point, list[Point]]]) -> list[dict]:
     prior_txt = "\n".join(_point_line(p) for p in prior) or "(none: this is the first round)"
     cand_txt = "\n".join(
-        f"- {label}: [{p.type}/{p.severity}] {p.claim} | evidence: {p.evidence[:200]}"
+        f"- {label}: [{p.type}] {p.claim} | evidence: {p.evidence[:200]}"
         + (f"\n  closest earlier: {'; '.join(c.id for c in close)}" if close else "")
         for label, p, close in candidates
     )
     return [
-        sys_msg("You are a strict de-duplication judge for a review panel."),
+        sys_msg("You are a strict judge for a review panel: you remove duplicates and grade severity."),
         user_msg(
+            f"{proposal_block(s)}\n\nGoal: {s.ledger.goal}\nTarget user: {s.ledger.target_user}\n\n"
             f"EARLIER ACCEPTED POINTS\n{prior_txt}\n\nCANDIDATE POINTS\n{cand_txt}\n\nTASK\n"
-            "For each candidate decide: 'new' only if it adds something material: a new mechanism, "
+            "1. For each candidate decide: 'new' only if it adds something material: a new mechanism, "
             "a new risk, new evidence or a new alternative. A rephrasing or a narrower/broader "
             "version of an earlier point or of another candidate is a 'duplicate': give the ID it "
-            "repeats (an earlier P-id, or an N-id of a better candidate). Judge every candidate.\n\n"
+            "repeats (an earlier P-id, or an N-id of a better candidate). Judge every candidate.\n"
+            "2. Grade every candidate's severity yourself, against the proposal above. First say in "
+            "what_changes what concretely changes if the point is true, then pick the level that matches "
+            "that change. Critics overstate severity: alarming wording is not a reason for a high grade. "
+            "'high' needs a different verdict, goal, target user or core plan; if the plan stands and "
+            "one part, setting, wording or step is adjusted, it is medium or low.\n\n"
+            f"{SEVERITY_SCALE}\n\n"
             f"Return JSON shaped like:\n{NOVELTY_EXAMPLE}"
         ),
     ]
@@ -289,7 +298,20 @@ def judge(s: Session, round_no: int, items: list[tuple[str, Point, str]], web: b
     ]
 
 
-def synthesis(s: Session, round_no: int, points_txt: str, evidence_txt: str, late: bool = False) -> list[dict]:
+def synthesis(s: Session, round_no: int, points_txt: str, evidence_txt: str,
+              plan_lock: list[str] | None = None) -> list[dict]:
+    """plan_lock: None = early round, free to revise; else the IDs that may change the plan ([] = none)."""
+    if plan_lock is None:
+        lock = ""
+    elif plan_lock:
+        lock = (f"\nPLAN LOCK: this is a late round and the plan's core is settled. Change it only to answer: "
+                f"{', '.join(plan_lock)}. Copy everything else as it is. Do not add features, services, data "
+                "sources or steps that these do not require, and do not make the proposal longer otherwise. "
+                "Start each change_summary line with the ID it answers. Other points go into top_risks.")
+    else:
+        lock = ("\nPLAN LOCK: this is a late round and no high or fatal point was confirmed, so the plan stays "
+                f"as it is. Set revised_proposal to exactly \"{UNCHANGED}\", and change_summary and "
+                "new_assumptions to []. Report open objections in top_risks instead.")
     return [
         sys_msg(
             "You are the Chairman of an idea review council. You are rigorous and fair: you weigh "
@@ -308,9 +330,7 @@ def synthesis(s: Session, round_no: int, points_txt: str, evidence_txt: str, lat
             "author's time and budget: change the plan for high and fatal points; do not add services, "
             "infrastructure or settings to answer low or medium details. Collect those details at the end "
             "under 'Build notes' (at most 8 short lines). "
-            + ("This is a late round: change the plan only where a high or fatal point requires it, and do "
-               "not make the proposal longer than the previous version otherwise. " if late else "")
-            + "\n"
+            f"{lock}\n"
             "7. Ask the author at most 5 questions that only they can answer.\n\n"
             f"Return JSON shaped like:\n{SYNTHESIS_EXAMPLE}"
         ),

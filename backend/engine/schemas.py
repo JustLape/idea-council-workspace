@@ -186,6 +186,11 @@ class NoveltyJudgment(BaseModel):
     verdict: Literal["new", "duplicate"]
     duplicate_of: str | None = None
     reason: str = ""
+    what_changes: str = ""  # asked before the grade, so the grade has to rest on it
+    severity: Severity | None = None  # the grader's own severity; None = it gave no usable grade
+
+    _s = field_validator("severity", mode="before")(
+        lambda cls, v: _norm_enum("severity", v, tuple(SEVERITY_RANK), "") or None)
 
     @field_validator("verdict", mode="before")
     @classmethod
@@ -330,6 +335,7 @@ class Point(PointDraft):
     round: int
     seat_id: str
     origin: Literal["critique", "review"] = "critique"
+    claimed_severity: Severity | None = None  # the critic's own severity, when the grader lowered it
     novelty: Literal["pending", "new", "duplicate"] = "pending"
     duplicate_of: str | None = None
     novelty_reason: str = ""
@@ -399,6 +405,8 @@ class NoveltyDecision(BaseModel):
     method: Literal["lexical", "llm", "peer_votes", "fallback", "user"] = "llm"
     similarity: float | None = None
     reason: str = ""
+    severity: Severity | None = None  # the independent grade
+    severity_reason: str = ""
 
 
 class RoundRecord(BaseModel):
@@ -421,6 +429,7 @@ class RoundRecord(BaseModel):
     new_point_ids: list[str] = Field(default_factory=list)
     new_medium_plus: int = 0  # new points at or above this round's severity bar (min_severity)
     min_severity: str | None = None  # the bar this round used (it rises in late rounds)
+    plan_lock: list[str] | None = None  # late rounds: what unlocked the plan ([] = locked); None = early round
     calls: int = 0
     notes: list[str] = Field(default_factory=list)
 

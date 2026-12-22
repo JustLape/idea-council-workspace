@@ -54,9 +54,13 @@ def _point(idx: int, rephrase: int = 0, severity: str | None = None) -> dict:
 
 
 class MockLLM:
-    def __init__(self, fail_plan: dict | None = None, fail_models: set[str] | dict[str, str] | None = None):
+    def __init__(self, fail_plan: dict | None = None, fail_models: set[str] | dict[str, str] | None = None,
+                 grades: dict[str, str | None] | None = None):
         """fail_plan: {(stage, seat, round): ["rate_limit" | "server" | "garbage" | "auth" | "quota", ...]}
-        consumed one entry per attempt. fail_models: models that always fail (a set = server error; a dict maps model -> error kind)."""
+        consumed one entry per attempt. fail_models: models that always fail (a set = server error; a dict maps model -> error kind).
+        grades: {text in the claim: severity the novelty judge gives it}; other points get "fatal", which never
+        lowers the critic's severity. By default one point is graded down, so a demo shows it."""
+        self.grades = {"Photo uploads": "medium"} if grades is None else grades
         self.fail_plan = {k: list(v) for k, v in (fail_plan or {}).items()}
         self.fail_models = dict(fail_models) if isinstance(fail_models, dict) else set(fail_models or ())
         self.requests: list[LLMRequest] = []
@@ -130,7 +134,9 @@ class MockLLM:
                 dup = next((pid for pid, pc in prior if similarity(claim, pc) >= 0.6), None)
                 dup = dup or next((kl for kl, kc in kept if similarity(claim, kc) >= 0.6), None)
                 out.append({"label": label, "verdict": "duplicate" if dup else "new", "duplicate_of": dup,
-                            "reason": "rephrasing" if dup else "new mechanism"})
+                            "reason": "rephrasing" if dup else "new mechanism",
+                            "what_changes": "One part of the plan or the verdict.",
+                            "severity": next((v for k, v in self.grades.items() if k.lower() in claim.lower()), "fatal")})
                 if not dup:
                     kept.append((label, claim))
             return {"judgments": out}

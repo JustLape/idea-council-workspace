@@ -41,7 +41,12 @@ export function PointCard({ point, seatName, showSeat = true }) {
     <div className={`point sev-${p.severity} ${p.novelty === 'duplicate' ? 'point-dup' : ''}`}>
       <div className="point-head" onClick={() => setOpen(!open)}>
         <span className="point-id">{p.id}</span>
-        <Badge kind={`sev-${p.severity}`}>{p.severity}</Badge>
+        <Badge
+          kind={`sev-${p.severity}`}
+          title={p.claimed_severity ? `the critic said ${p.claimed_severity}; the independent grade is lower and counts` : undefined}
+        >
+          {p.severity}{p.claimed_severity && ` (critic: ${p.claimed_severity})`}
+        </Badge>
         <Badge kind="type">{p.type}</Badge>
         {p.status !== 'open' && <Badge kind={`status-${p.status}`}>{p.status}</Badge>}
         <Badge kind={`ver-${p.verification}`} title="How the claim is backed">

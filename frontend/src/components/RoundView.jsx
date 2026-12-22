@@ -95,13 +95,14 @@ function NoveltyTab({ rnd, session }) {
         <b>{rnd.new_medium_plus}</b> new point(s) of severity ≥ {rnd.min_severity || 'medium'}.
       </p>
       <table className="grid">
-        <thead><tr><th>Point</th><th>Verdict</th><th>Method</th><th>Claim</th><th>Why</th></tr></thead>
+        <thead><tr><th>Point</th><th>Verdict</th><th>Method</th><th>Severity grade</th><th>Claim</th><th>Why</th></tr></thead>
         <tbody>
           {rnd.novelty.map((d) => (
             <tr key={d.point_id} className={d.verdict === 'duplicate' ? 'row-muted' : ''}>
               <td>{d.point_id}</td>
               <td>{d.verdict === 'new' ? <Badge kind="new">new</Badge> : <Badge kind="dup">dup of {d.duplicate_of}</Badge>}</td>
               <td className="small">{d.method}{d.similarity != null && ` (${d.similarity})`}</td>
+              <td className="small" title={d.severity_reason}>{d.severity || '–'}</td>
               <td>{session.points[d.point_id]?.claim}</td>
               <td className="small muted">{d.reason}</td>
             </tr>

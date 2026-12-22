@@ -1,4 +1,9 @@
-"""R4 chairman synthesis: verdict, risks, ledger updates, revised proposal v(n+1)."""
+"""R4 chairman synthesis: verdict, risks, ledger updates, revised proposal v(n+1).
+
+Plan lock: in late rounds the proposal changes only when the evidence pass confirmed a point at
+or above the round's severity bar, or when the author gave new input. Otherwise the previous version
+stays, whatever the chairman writes, so the critics get no fresh features to attack.
+"""
 
 from __future__ import annotations
 
@@ -52,14 +57,37 @@ def build_inputs(c: Ctx, rnd: RoundRecord) -> tuple[str, str]:
     return "\n".join(lines), "\n".join(ev_lines) or "(no points were challenged this round)"
 
 
+def plan_unlockers(c: Ctx, rnd: RoundRecord) -> list[str] | None:
+    """What may change the plan this round. None = early round (no lock); [] = locked."""
+    if not c.cfg.stop.is_late(rnd.number):
+        return None
+    s = c.session
+    bar = SEVERITY_RANK[c.cfg.stop.severity_for(rnd.number)]
+    waiting = [rnd]  # plus rounds just before it whose chairman failed: their points were never answered
+    for r in reversed(s.rounds):
+        if r.number < rnd.number:
+            if r.synthesis is not None:
+                break
+            waiting.append(r)
+    ids = [j.point_id for r in waiting for j in r.judgments
+           if j.verdict == "confirmed" and SEVERITY_RANK[s.points[j.point_id].severity] >= bar]
+    for ui in s.user_inputs:
+        answered = any(qa.get("answer", "").strip() for qa in ui.answers)
+        if ui.after_round >= rnd.number - 1 and (answered or any(f.strip() for f in ui.facts) or ui.notes.strip()
+                                                 or ui.proposal_decision == "reject"):
+            ids.append("the author's latest input")
+            break
+    return ids
+
+
 async def run_synthesis(c: Ctx, rnd: RoundRecord) -> bool:
     s = c.session
     c.stage_event(rnd.number, "synthesis", "start")
     points_txt, evidence_txt = build_inputs(c, rnd)
     c.seat_event(rnd.number, "synthesis", "chairman", "thinking")
-    late = c.cfg.stop.is_late(rnd.number)
+    rnd.plan_lock = plan_unlockers(c, rnd)
     res = await c.gw.call(
-        c.cfg.chairman, prompts.synthesis(s, rnd.number, points_txt, evidence_txt, late), SynthesisOut,
+        c.cfg.chairman, prompts.synthesis(s, rnd.number, points_txt, evidence_txt, rnd.plan_lock), SynthesisOut,
         c.call_ctx(rnd.number, "synthesis", "chairman"), example=prompts.SYNTHESIS_EXAMPLE,
     )
     c.seat_event(rnd.number, "synthesis", "chairman", "done" if res.ok else "failed", res)
@@ -83,6 +111,18 @@ def apply_synthesis(c: Ctx, rnd: RoundRecord, out: SynthesisOut) -> None:
             if risk.status != "open":
                 rnd.notes.append(f"Chairman called {pt.id} '{risk.status}'; kept the evidence-pass ruling '{pt.status}'.")
             risk.status = pt.status
+    cur = s.current_proposal()
+    new_text = out.revised_proposal.strip()
+    unchanged = new_text.strip("\"'. ").upper() == prompts.UNCHANGED
+    if cur and (unchanged or rnd.plan_lock == []):
+        if rnd.plan_lock == []:
+            rewrote = not unchanged and new_text != cur.text.strip()
+            rnd.notes.append(
+                f"Plan locked: no high or fatal point was confirmed this round, so the proposal stays at v{cur.version}"
+                + (" (the chairman's rewrite was discarded)." if rewrote else "."))
+            out.new_assumptions = []
+        new_text = out.revised_proposal = cur.text.strip()
+        out.change_summary = []
     rnd.synthesis = out
     for upd in out.ledger_updates:
         item = s.ledger.get(upd.id)
@@ -99,8 +139,6 @@ def apply_synthesis(c: Ctx, rnd: RoundRecord, out: SynthesisOut) -> None:
         if text.strip() and text.strip().lower() not in existing:
             s.ledger.items.append(LedgerItem(id=s.ledger.next_id("A"), kind="assumption", text=text.strip(),
                                              round_added=rnd.number))
-    cur = s.current_proposal()
-    new_text = out.revised_proposal.strip()
     if cur and new_text and new_text != cur.text.strip():
         version = max(p.version for p in s.proposals) + 1
         s.proposals.append(Proposal(

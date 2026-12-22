@@ -1,4 +1,4 @@
-"""Novelty detection: keep only materially new points.
+"""Novelty detection and severity grading: keep only materially new points, graded independently.
 
 1. Lexical pre-filter (free): near-identical wording to an earlier or better candidate
    point is a duplicate without asking a model.
@@ -6,6 +6,10 @@
 3. LLM judge (one call per round, the Researcher's model) decides the rest:
    a new mechanism, risk, evidence or alternative is new; a rephrasing is not.
 If the judge fails, undecided points are accepted as new and the round is marked degraded.
+
+The same judge call also grades each point's severity. It does not see the critic's own
+severity, and the lower of the two counts: critics told that only high points matter
+label nearly everything high. A point the judge did not grade keeps the critic's severity.
 """
 
 from __future__ import annotations
@@ -87,8 +91,9 @@ def _resolve_chains(decisions: dict[str, NoveltyDecision], cand_ids: set[str]) -
         target = d.duplicate_of
         while target in cand_ids and decisions.get(target) and decisions[target].verdict == "duplicate":
             if target in seen:
-                decisions[target] = NoveltyDecision(point_id=target, verdict="new", method="fallback",
-                                                    reason="kept to break a duplicate cycle")
+                decisions[target] = decisions[target].model_copy(update={
+                    "verdict": "new", "duplicate_of": None, "method": "fallback",
+                    "reason": "kept to break a duplicate cycle"})
                 break
             seen.add(target)
             target = decisions[target].duplicate_of
@@ -115,7 +120,7 @@ async def run_novelty(c: Ctx, rnd: RoundRecord) -> None:
             )
 
     undecided = [p for p in cands if p.id not in decisions]
-    if undecided and (prior or len(undecided) > 1):
+    if undecided:
         labels = assign_labels([p.id for p in undecided], seed=f"{s.id}:{rnd.number}:novelty", prefix="N")
         items = []
         for label, pid in labels.items():
@@ -125,7 +130,7 @@ async def run_novelty(c: Ctx, rnd: RoundRecord) -> None:
             items.append((label, p, close))
         c.seat_event(rnd.number, "novelty", "researcher", "thinking")
         res = await c.gw.call(
-            c.cfg.researcher, prompts.novelty(prior, items), NoveltyOut,
+            c.cfg.researcher, prompts.novelty(s, prior, items), NoveltyOut,
             c.call_ctx(rnd.number, "novelty", "researcher"), example=prompts.NOVELTY_EXAMPLE,
         )
         c.seat_event(rnd.number, "novelty", "researcher", "done" if res.ok else "failed", res)
@@ -138,23 +143,23 @@ async def run_novelty(c: Ctx, rnd: RoundRecord) -> None:
                     continue
                 pid = labels[label]
                 target = None
+                grade = {"severity": j.severity, "severity_reason": j.what_changes[:300]}
                 if j.verdict == "duplicate" and j.duplicate_of:
                     raw = j.duplicate_of.strip().upper()
                     nl = normalize_label(raw, labels, prefix="N")
                     target = labels[nl] if nl else (raw if raw in known else None)
                 if j.verdict == "duplicate" and target and target != pid:
                     decisions[pid] = NoveltyDecision(point_id=pid, verdict="duplicate", duplicate_of=target,
-                                                     method="llm", reason=j.reason[:300])
+                                                     method="llm", reason=j.reason[:300], **grade)
                 else:
                     decisions[pid] = NoveltyDecision(point_id=pid, verdict="new", method="llm",
-                                                     reason=j.reason[:300])
+                                                     reason=j.reason[:300], **grade)
         else:
             rnd.notes.append(f"Novelty judge failed ({res.error}); undecided points accepted as new (degraded).")
 
     for p in cands:
         decisions.setdefault(p.id, NoveltyDecision(
-            point_id=p.id, verdict="new", method="fallback" if prior else "llm",
-            reason="no earlier point is similar" if not prior else "not judged; accepted as new",
+            point_id=p.id, verdict="new", method="fallback", reason="not judged; accepted as new",
         ))
     _resolve_chains(decisions, {p.id for p in cands})
     apply_decisions(c, rnd, decisions)
@@ -168,6 +173,7 @@ def apply_decisions(c: Ctx, rnd: RoundRecord, decisions: dict[str, NoveltyDecisi
     min_rank = SEVERITY_RANK[rnd.min_severity]
     rnd.novelty = list(decisions.values())
     rnd.new_point_ids = []
+    lowered, ungraded = [], []
     for pid in rnd.candidate_ids:
         d = decisions[pid]
         p = s.points[pid]
@@ -176,4 +182,14 @@ def apply_decisions(c: Ctx, rnd: RoundRecord, decisions: dict[str, NoveltyDecisi
         p.novelty_reason = d.reason
         if d.verdict == "new":
             rnd.new_point_ids.append(pid)
+            if d.severity is None:
+                ungraded.append(pid)
+            elif SEVERITY_RANK[d.severity] < SEVERITY_RANK[p.severity]:
+                p.claimed_severity, p.severity = p.severity, d.severity
+                lowered.append(f"{pid} {p.claimed_severity} -> {p.severity}")
+    if lowered:
+        rnd.notes.append(f"Independent grading lowered the severity of {len(lowered)} of {len(rnd.new_point_ids)} "
+                         f"new points: {', '.join(lowered)}.")
+    if ungraded:
+        rnd.notes.append(f"No independent severity grade for {', '.join(ungraded)}; the critic's own severity counts.")
     rnd.new_medium_plus = sum(1 for pid in rnd.new_point_ids if SEVERITY_RANK[s.points[pid].severity] >= min_rank)
