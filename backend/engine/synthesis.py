@@ -3,6 +3,8 @@
 Plan lock: in late rounds the proposal changes only when the evidence pass confirmed a point at
 or above the round's severity bar, or when the author gave new input. Otherwise the previous version
 stays, whatever the chairman writes, so the critics get no fresh features to attack.
+
+A revision is adopted only while it is still the author's idea (see scope.py).
 """
 
 from __future__ import annotations
@@ -13,6 +15,7 @@ import re
 from . import prompts
 from .context import Ctx
 from .schemas import SEVERITY_RANK, LedgerItem, Point, Proposal, RoundRecord, SynthesisOut
+from .scope import check_scope, direction_question, directions, drifted
 
 
 def _sentences(text: str) -> list[str]:
@@ -63,10 +66,10 @@ def plan_unlockers(c: Ctx, rnd: RoundRecord) -> list[str] | None:
         return None
     s = c.session
     bar = SEVERITY_RANK[c.cfg.stop.severity_for(rnd.number)]
-    waiting = [rnd]  # plus rounds just before it whose chairman failed: their points were never answered
+    waiting = [rnd]  # plus rounds just before it whose points were never answered: no chairman, or a dropped revision
     for r in reversed(s.rounds):
         if r.number < rnd.number:
-            if r.synthesis is not None:
+            if r.synthesis is not None and not drifted(r):
                 break
             waiting.append(r)
     ids = [j.point_id for r in waiting for j in r.judgments
@@ -96,10 +99,27 @@ async def run_synthesis(c: Ctx, rnd: RoundRecord) -> bool:
         rnd.notes.append(f"Chairman synthesis failed ({res.error}); the proposal was not revised.")
         c.save()
         return False
-    apply_synthesis(c, rnd, res.obj)
+    text = revision(c, rnd, res.obj)
+    try:
+        if text is not None:
+            await check_scope(c, rnd, text)
+    finally:  # a full budget or a stop during the check must not lose the chairman's paid answer
+        apply_synthesis(c, rnd, res.obj)
     c.stage_event(rnd.number, "synthesis", "done", verdict=res.obj.verdict)
     c.save()
     return True
+
+
+def _is_unchanged(text: str) -> bool:
+    return text.strip().strip("\"'. ").upper() == prompts.UNCHANGED
+
+
+def revision(c: Ctx, rnd: RoundRecord, out: SynthesisOut) -> str | None:
+    """The chairman's new proposal text. None when the plan stays as it is: locked, or nothing changed."""
+    cur, text = c.session.current_proposal(), out.revised_proposal.strip()
+    if cur is None or not text or _is_unchanged(text) or rnd.plan_lock == [] or text == cur.text.strip():
+        return None
+    return text
 
 
 def apply_synthesis(c: Ctx, rnd: RoundRecord, out: SynthesisOut) -> None:
@@ -112,17 +132,19 @@ def apply_synthesis(c: Ctx, rnd: RoundRecord, out: SynthesisOut) -> None:
                 rnd.notes.append(f"Chairman called {pt.id} '{risk.status}'; kept the evidence-pass ruling '{pt.status}'.")
             risk.status = pt.status
     cur = s.current_proposal()
-    new_text = out.revised_proposal.strip()
-    unchanged = new_text.strip("\"'. ").upper() == prompts.UNCHANGED
+    new_text = revision(c, rnd, out)
+    unchanged = _is_unchanged(out.revised_proposal)
     if cur and (unchanged or rnd.plan_lock == []):
         if rnd.plan_lock == []:
-            rewrote = not unchanged and new_text != cur.text.strip()
+            rewrote = not unchanged and out.revised_proposal.strip() != cur.text.strip()
             rnd.notes.append(
                 f"Plan locked: no high or fatal point was confirmed this round, so the proposal stays at v{cur.version}"
                 + (" (the chairman's rewrite was discarded)." if rewrote else "."))
             out.new_assumptions = []
-        new_text = out.revised_proposal = cur.text.strip()
+        out.revised_proposal = cur.text.strip()
         out.change_summary = []
+    if new_text and drifted(rnd):
+        out.new_assumptions = []  # they belong to the dropped revision
     rnd.synthesis = out
     for upd in out.ledger_updates:
         item = s.ledger.get(upd.id)
@@ -139,12 +161,24 @@ def apply_synthesis(c: Ctx, rnd: RoundRecord, out: SynthesisOut) -> None:
         if text.strip() and text.strip().lower() not in existing:
             s.ledger.items.append(LedgerItem(id=s.ledger.next_id("A"), kind="assumption", text=text.strip(),
                                              round_added=rnd.number))
-    if cur and new_text and new_text != cur.text.strip():
+    if cur and new_text:
         version = max(p.version for p in s.proposals) + 1
-        s.proposals.append(Proposal(
+        new = Proposal(
             version=version, text=new_text, round_created=rnd.number,
             diff=proposal_diff(cur.text, new_text, cur.version, version),
             change_summary=out.change_summary,
             decision="pending" if s.mode == "step" else "accepted",
-        ))
-    s.open_questions = out.questions_for_user[:5]
+        )
+        if rnd.scope and drifted(rnd):
+            new.decision, new.scope_note = "rejected", rnd.scope.difference or rnd.scope.revision_builds
+            rnd.notes.append(
+                f"v{version} was not adopted: it is no longer your idea ({rnd.scope.scope.replace('_', ' ')}). "
+                f"{new.scope_note} The proposal stays at v{cur.version}, and the other direction is a question to you.")
+        elif rnd.scope is None:
+            why = (rnd.scope_call or {}).get("error")
+            rnd.notes.append(f"Nobody checked whether v{version} is still your idea: the scope check "
+                             + (f"failed ({why})." if why else "did not run."))
+        s.proposals.append(new)
+    s.other_directions = directions(s)
+    ask = direction_question(s)
+    s.open_questions = ([ask] if ask else []) + out.questions_for_user[:4 if ask else 5]

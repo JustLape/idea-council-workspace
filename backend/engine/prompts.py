@@ -53,6 +53,18 @@ LATE_ROUND = ("This is a late round and the proposal is already detailed. Raise 
               "high or fatal on the scale above. Do not raise implementation details and do not propose "
               "extra services, infrastructure or settings. ")
 
+VERDICTS = ("pursue = worth building as written, with normal fixes along the way; pivot = worth it only after "
+            "changing what is built, for whom, or from which data; kill = not worth building even then")
+
+SCOPE_RULE = """SCOPE: the revised proposal must still be THE AUTHOR'S IDEA (v1): the same main thing, for the same people, for the same goal. You may make it smaller, simpler, cheaper or safer: fewer features, one place first, a web page instead of an app, other data, a manual first version. You may not turn it into another product, a service for other users, or a business built around other customers, even if that looks better, unless the author's own input asks for it. Put such a direction into other_directions instead: what, for whom, and why it may be better. The author decides about it. An independent check compares the revised proposal with the author's idea and drops it if it became something else."""
+
+SCOPE_KINDS = """scope: is the revision still the author's idea?
+- same_idea: the same main thing for the same people. It stays the same idea when it is smaller, simpler, cheaper or safer: fewer features, one place first, a web page instead of an app, other data, a manual first version, another way to earn from the same users.
+- different_user: it now mainly serves other people, or is built around other paying customers.
+- different_product: the main thing it builds is another one.
+- different_goal: it no longer aims at the author's goal.
+Example: the author wants an app where neighbours lend each other tools. A web page for one street, or a shared paper list to start with: same_idea. Lending software sold to housing companies: different_user. A tool rental shop: different_product. What the author asks for in their own input counts as the author's idea."""
+
 UNCHANGED = "UNCHANGED"  # what the chairman returns instead of a proposal when the plan is locked
 
 FRAMING_EXAMPLE = """{
@@ -105,6 +117,9 @@ SYNTHESIS_EXAMPLE = """{
   "verdict": "kill | pivot | pursue",
   "confidence": 0.0-1.0,
   "verdict_rationale": "why",
+  "idea_verdict": "kill | pivot | pursue: on the author's own idea (v1)",
+  "idea_confidence": 0.0-1.0,
+  "idea_rationale": "why, addressed to the author",
   "top_risks": [{"label": "P004", "risk": "...", "evidence": "...", "status": "confirmed | unresolved | open"}],
   "strongest_case": "the strongest honest case for the idea",
   "refuted_objections": [{"label": "P007", "objection": "...", "why_refuted": "..."}],
@@ -112,7 +127,16 @@ SYNTHESIS_EXAMPLE = """{
   "new_assumptions": ["assumptions the revised proposal now relies on"],
   "revised_proposal": "the complete improved proposal text (not a diff)",
   "change_summary": ["what changed vs the previous version and why"],
+  "other_directions": ["a different product, user or business: what, for whom, why it may be better (max 3, [] if none)"],
   "questions_for_user": ["only questions the council cannot answer itself (max 5)"]
+}"""
+
+
+SCOPE_EXAMPLE = """{
+  "author_builds": "one sentence: what the author's idea builds, and for whom",
+  "revision_builds": "one sentence: what the revision mainly builds, for whom, and who pays",
+  "difference": "the biggest difference between the two sentences",
+  "scope": "same_idea | different_user | different_product | different_goal"
 }"""
 
 
@@ -141,6 +165,15 @@ def proposal_block(s: Session) -> str:
     text = p.text if p else s.idea_neutral
     version = p.version if p else 1
     return f"CURRENT PROPOSAL (v{version})\n{text}"
+
+
+def author_block(s: Session) -> str:
+    """The author's own idea, shown next to the council's version once the two differ."""
+    cur = s.current_proposal()
+    if cur is None or cur.version == 1:
+        return ""
+    return (f"THE AUTHOR'S IDEA (v1)\n{s.proposals[0].text}\n"
+            "(The current proposal below is the council's improved version of it. It must stay this idea.)")
 
 
 def _point_line(p: Point) -> str:
@@ -181,7 +214,7 @@ def user_input_block(s: Session) -> str:
 
 
 def context(s: Session, round_no: int) -> str:
-    parts = [proposal_block(s), ledger_block(s), user_input_block(s)]
+    parts = [author_block(s), proposal_block(s), ledger_block(s), user_input_block(s)]
     if round_no > 1:
         parts.append(prior_points_block(s, exclude_round=round_no))
     return "\n\n".join(p for p in parts if p)
@@ -218,7 +251,9 @@ def critique(s: Session, round_no: int, role_prompt: str, late: bool = False) ->
         sys_msg(role_prompt),
         user_msg(
             f"{context(s, round_no)}\n\nTASK\nCritique the current proposal from your role. "
-            f"{later}Give 2-5 points. Each point's targets list the ledger IDs it attacks or supports.\n\n"
+            f"{later}Give 2-5 points. Each point's targets list the ledger IDs it attacks or supports. "
+            "If you think the author should build something else, or for someone else, say so in one point of "
+            "type alternative.\n\n"
             f"{SEVERITY_SCALE}\n\nReturn JSON shaped like:\n{CRITIQUE_EXAMPLE}"
         ),
     ]
@@ -325,6 +360,17 @@ def synthesis(s: Session, round_no: int, points_txt: str, evidence_txt: str,
         lock = ("\nPLAN LOCK: this is a late round and no high or fatal point was confirmed, so the plan stays "
                 f"as it is. Set revised_proposal to exactly \"{UNCHANGED}\", and change_summary and "
                 "new_assumptions to []. Report open objections in top_risks instead.")
+    cur = s.current_proposal()
+    verdicts = "1. Give a verdict (kill / pivot / pursue) with confidence"
+    if cur is not None and cur.version != 1:
+        verdicts = ("1. Give two verdicts (kill / pivot / pursue) with confidence: verdict on the CURRENT PROPOSAL as "
+                    "written, and idea_verdict on THE AUTHOR'S IDEA (v1) as the author wrote it, with everything known "
+                    "by now")
+    last = s.proposals[-1] if s.proposals else None
+    retry = (last is not None and last.scope_note and plan_lock != []
+             and not any(ui.after_round >= last.round_created for ui in s.user_inputs))  # the author may have chosen it
+    again = (f" Your last revision (v{last.version}) was dropped because it was no longer the author's idea: "
+             f"{last.scope_note} Answer the same points within the author's idea." if retry else "")
     return [
         sys_msg(
             "You are the Chairman of an idea review council. You are rigorous and fair: you weigh "
@@ -333,7 +379,7 @@ def synthesis(s: Session, round_no: int, points_txt: str, evidence_txt: str,
         user_msg(
             f"{context(s, round_no)}\n\nTHIS ROUND'S NEW POINTS (with peer scores, 0-1, higher is better)\n"
             f"{points_txt}\n\nEVIDENCE PASS\n{evidence_txt}\n\nTASK\n"
-            "1. Give a verdict (kill / pivot / pursue) with confidence.\n"
+            f"{verdicts}. {VERDICTS}.\n"
             "2. List the top risks, confirmed ones first, each with its evidence and point ID.\n"
             "3. State the strongest honest case for the idea.\n"
             "4. List refuted objections and why they were refuted.\n"
@@ -343,8 +389,26 @@ def synthesis(s: Session, round_no: int, points_txt: str, evidence_txt: str,
             "author's time and budget: change the plan for high and fatal points; do not add services, "
             "infrastructure or settings to answer low or medium details. Collect those details at the end "
             "under 'Build notes' (at most 8 short lines). "
-            f"{lock}\n"
+            f"\n{SCOPE_RULE}{again}{lock}\n"
             "7. Ask the author at most 5 questions that only they can answer.\n\n"
             f"Return JSON shaped like:\n{SYNTHESIS_EXAMPLE}"
+        ),
+    ]
+
+
+def scope(s: Session, revision: str) -> list[dict]:
+    author = "\n\n".join(p for p in (
+        f"THE AUTHOR'S IDEA\n{s.proposals[0].text if s.proposals else s.idea_neutral}\n"
+        f"Goal: {s.ledger.goal}\nTarget user: {s.ledger.target_user}", user_input_block(s)) if p)
+    return [
+        sys_msg("You are an impartial reader. You compare an author's idea with a revision of it that somebody else "
+                "wrote, and say whether it is still the same idea. You do not judge which one is better."),
+        user_msg(
+            f"{author}\n\nTHE REVISION\n{revision}\n\nTASK\n"
+            "1. author_builds: one sentence, what the author's idea builds and for whom.\n"
+            "2. revision_builds: one sentence, what the revision mainly builds, for whom, and who pays.\n"
+            "3. difference: the biggest difference between your two sentences.\n"
+            "4. scope: the one that matches your own sentences.\n\n"
+            f"{SCOPE_KINDS}\n\nReturn JSON shaped like:\n{SCOPE_EXAMPLE}"
         ),
     ]

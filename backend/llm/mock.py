@@ -55,11 +55,13 @@ def _point(idx: int, rephrase: int = 0, severity: str | None = None) -> dict:
 
 class MockLLM:
     def __init__(self, fail_plan: dict | None = None, fail_models: set[str] | dict[str, str] | None = None,
-                 grades: dict[str, str | None] | None = None):
+                 grades: dict[str, str | None] | None = None, drift: dict[int, str] | None = None):
         """fail_plan: {(stage, seat, round): ["rate_limit" | "server" | "garbage" | "auth" | "quota", ...]}
         consumed one entry per attempt. fail_models: models that always fail (a set = server error; a dict maps model -> error kind).
         grades: {text in the claim: severity the novelty judge gives it}; other points get "fatal", which never
-        lowers the critic's severity. By default one point is graded down, so a demo shows it."""
+        lowers the critic's severity. By default one point is graded down, so a demo shows it.
+        drift: {round: "different_user" | ...}: rounds in which the scope check drops the revision."""
+        self.drift = drift or {}
         self.grades = {"Photo uploads": "medium"} if grades is None else grades
         self.fail_plan = {k: list(v) for k, v in (fail_plan or {}).items()}
         self.fail_models = dict(fail_models) if isinstance(fail_models, dict) else set(fail_models or ())
@@ -160,7 +162,11 @@ class MockLLM:
                                                     for lb in labels[:1]]}
         if stage == "synthesis":
             v = int((re.search(r"CURRENT PROPOSAL \(v(\d+)\)", text) or [0, 1])[1])
-            return {"verdict": "pivot", "confidence": 0.6, "verdict_rationale": "Demand is unproven.",
+            return {"verdict": "pivot" if v == 1 else "pursue", "confidence": 0.6,
+                    "verdict_rationale": "Demand is unproven." if v == 1 else "One seeded city is cheap to test.",
+                    "idea_verdict": "pivot", "idea_confidence": 0.7,
+                    "idea_rationale": "As written it needs users in every city at once; start with one.",
+                    "other_directions": ["A yearly safety inspection of outdoor bars, sold to city councils"] if v == 1 else [],
                     "top_risks": [{"label": "P001", "risk": "Cold start", "evidence": "reasoning", "status": "confirmed"}],
                     "strongest_case": "Travelling athletes have a real need.",
                     "refuted_objections": [], "ledger_updates": [{"id": "A1", "status": "open", "note": "untested"}],
@@ -169,4 +175,11 @@ class MockLLM:
                                         "Users flag missing bars. Photos are moderated.",
                     "change_summary": ["Seed from open data", "Start with one city"],
                     "questions_for_user": ["Which city do you live in?"]}
+        if stage == "scope":
+            kind = self.drift.get(rnd, "same_idea")
+            return {"author_builds": "A map of outdoor pull-up bars for athletes.",
+                    "revision_builds": "A map of outdoor pull-up bars for athletes." if kind == "same_idea"
+                    else f"An advertising network for gyms (round {rnd}).",
+                    "difference": "It starts with one city." if kind == "same_idea" else "It now sells adverts to gyms.",
+                    "scope": kind}
         return {}

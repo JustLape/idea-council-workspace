@@ -68,7 +68,8 @@ def estimate_run_cost(cfg: CouncilConfig, prices: Prices, est: dict[str, Any]) -
     def round_cost(r: dict[str, Any]) -> float:
         b = r["breakdown"]
         return (seat_avg * (b["critique"] + b["peer_review"] + b["challenges"])
-                + chair * (b["framing"] + b["synthesis"]) + res * (b["novelty_check"] + b["researcher"]))
+                + chair * (b["framing"] + b["synthesis"])
+                + res * (b["novelty_check"] + b["researcher"] + b["scope_check"]))
 
     r1, rn = round_cost(est["first_round"]), round_cost(est["later_round"])
     to_exhaust = r1 + rn * (est["min_rounds_to_exhaust"] - 1)

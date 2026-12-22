@@ -333,6 +333,7 @@ def estimate_round_calls(cfg: CouncilConfig, first_round: bool) -> dict[str, Any
         "challenges": expected_challenges,
         "researcher": 1 if expected_challenges else 0,
         "synthesis": 1,
+        "scope_check": 1,
     }
     expected = sum(parts.values())
     no_evidence = expected - parts["challenges"] - parts["researcher"]

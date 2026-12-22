@@ -10,7 +10,7 @@ from ..llm.types import utcnow
 from .outputs import (  # noqa: F401 - re-exported: the engine imports every shape from here
     SEVERITY_RANK, ChallengeOut, ChangeKind, CritiqueOut, DuplicateMark, EvidenceType, FramingOut, Judgment,
     JudgmentsOut, LedgerUpdate, NoveltyJudgment, NoveltyOut, PointDraft, PointType, RefutedObjection, ReviewOut,
-    Severity, Source, SynthesisOut, TopRisk,
+    ScopeOut, Severity, Source, SynthesisOut, TopRisk, Verdict,
 )
 
 
@@ -132,6 +132,8 @@ class RoundRecord(BaseModel):
     researcher_call: dict[str, Any] | None = None
     synthesis: SynthesisOut | None = None
     synthesis_call: dict[str, Any] | None = None
+    scope: ScopeOut | None = None  # is this round's revision still the author's idea? None = not checked
+    scope_call: dict[str, Any] | None = None
     candidate_ids: list[str] = Field(default_factory=list)
     new_point_ids: list[str] = Field(default_factory=list)
     new_medium_plus: int = 0  # new points at or above this round's severity bar (min_severity)
@@ -148,6 +150,23 @@ class Proposal(BaseModel):
     diff: str = ""
     change_summary: list[str] = Field(default_factory=list)
     decision: Literal["pending", "accepted", "rejected"] = "accepted"
+    scope_note: str = ""  # why it was dropped, when it was no longer the author's idea
+
+
+class Direction(BaseModel):
+    """Another product, user or business the council suggested. Only the author can choose it."""
+
+    round: int
+    text: str
+
+
+class IdeaVerdict(BaseModel):
+    """The council's latest verdict on the author's own idea (v1), not on its own version of it."""
+
+    round: int
+    verdict: Verdict
+    confidence: float
+    rationale: str
 
 
 class UserInput(BaseModel):
@@ -183,6 +202,7 @@ class Session(BaseModel):
     proposals: list[Proposal] = Field(default_factory=list)
     user_inputs: list[UserInput] = Field(default_factory=list)
     open_questions: list[str] = Field(default_factory=list)
+    other_directions: list[Direction] = Field(default_factory=list)  # newest first
     state: SessionState = "created"
     stop_reason: str | None = None
     stop_evidence: str | None = None
@@ -193,6 +213,19 @@ class Session(BaseModel):
     failures: int = 0
     substitutions: int = 0
     warnings: list[str] = Field(default_factory=list)
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def idea_verdict(self) -> IdeaVerdict | None:
+        for r in reversed(self.rounds):
+            syn = r.synthesis
+            if syn and r.proposal_version == 1:
+                return IdeaVerdict(round=r.number, verdict=syn.verdict, confidence=syn.confidence,
+                                   rationale=syn.verdict_rationale)
+            if syn and syn.idea_verdict:
+                return IdeaVerdict(round=r.number, verdict=syn.idea_verdict, confidence=syn.idea_confidence,
+                                   rationale=syn.idea_rationale)
+        return None
 
     def current_proposal(self) -> Proposal | None:
         accepted = [p for p in self.proposals if p.decision != "rejected"]

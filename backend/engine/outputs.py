@@ -40,6 +40,13 @@ def _to_list(v: Any) -> list:
     return list(v) if isinstance(v, (list, tuple)) else [v]
 
 
+def _to_sentences(v: Any) -> list[str]:
+    """A list of sentences: a lone string is one sentence (not split at commas), an object is joined."""
+    items = [] if v is None else [v] if isinstance(v, (str, dict)) else list(v)
+    texts = [" - ".join(str(y).strip() for y in x.values() if y) if isinstance(x, dict) else str(x).strip() for x in items]
+    return [t for t in texts if t and not re.match(r"(none|n/?a|no other)\b", t, re.I)]
+
+
 def _to_confidence(v: Any) -> float:
     try:
         if isinstance(v, str):
@@ -275,10 +282,17 @@ class LedgerUpdate(BaseModel):
     _id = field_validator("id", mode="before")(lambda cls, v: str(v).strip().upper())
 
 
+Verdict = Literal["kill", "pivot", "pursue"]
+
+
 class SynthesisOut(BaseModel):
-    verdict: Literal["kill", "pivot", "pursue"]
+    verdict: Verdict  # on the proposal this round critiqued
     confidence: float = 0.5
     verdict_rationale: str = ""
+    # On the author's own idea (v1), once the council's version differs from it.
+    idea_verdict: Verdict | None = None
+    idea_confidence: float = 0.5
+    idea_rationale: str = ""
     top_risks: list[TopRisk] = Field(default_factory=list)
     strongest_case: str = ""
     refuted_objections: list[RefutedObjection] = Field(default_factory=list)
@@ -286,18 +300,31 @@ class SynthesisOut(BaseModel):
     new_assumptions: list[str] = Field(default_factory=list)
     revised_proposal: str
     change_summary: list[str] = Field(default_factory=list)
+    other_directions: list[str] = Field(default_factory=list)  # a different product, user or business
     questions_for_user: list[str] = Field(default_factory=list)
 
-    @field_validator("verdict", mode="before")
+    @field_validator("verdict", "idea_verdict", mode="before")
     @classmethod
-    def _v(cls, v):
-        s = str(v).lower()
-        return "kill" if "kill" in s or "stop" in s else ("pivot" if "pivot" in s else "pursue")
+    def _v(cls, v, info):
+        first = re.search("kill|stop|pivot|pursue", str(v or "").lower())  # "pivot, do not kill it" is a pivot
+        if first is None:  # never guess a verdict: the main one is asked for again, the other one stays empty
+            return None if info.field_name == "idea_verdict" else v
+        return "kill" if first[0] == "stop" else first[0]
 
-    _c = field_validator("confidence", mode="before")(lambda cls, v: _to_confidence(v))
+    _c = field_validator("confidence", "idea_confidence", mode="before")(lambda cls, v: _to_confidence(v))
+    _d = field_validator("other_directions", mode="before")(lambda cls, v: _to_sentences(v)[:3])
     _l = field_validator("new_assumptions", "change_summary", mode="before")(lambda cls, v: _to_list(v))
 
     @field_validator("questions_for_user", mode="before")
     @classmethod
     def _q(cls, v):
         return _to_list(v)[:5]
+
+
+class ScopeOut(BaseModel):
+    author_builds: str = ""  # the two descriptions are asked first, so the label has to match them
+    revision_builds: str = ""
+    difference: str = ""
+    scope: Literal["same_idea", "different_user", "different_product", "different_goal"]
+
+    _s = field_validator("scope", mode="before")(lambda cls, v: re.sub(r"[\s-]+", "_", str(v or "").strip().lower()))
