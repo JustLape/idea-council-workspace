@@ -171,22 +171,23 @@ function ChairmanTab({ rnd, session }) {
   const syn = rnd.synthesis;
   if (!syn) return <p className="muted">{rnd.synthesis_call?.error ? `Chairman failed: ${rnd.synthesis_call.error}` : 'No synthesis yet.'}</p>;
   const proposal = session.proposals.find((p) => p.round_created === rnd.number);
+  const judgedV1 = rnd.proposal_version === 1;
+  const verdicts = [  // the author's idea first
+    !judgedV1 && syn.idea_verdict && ['Verdict on your idea', syn.idea_verdict, syn.idea_confidence, syn.idea_rationale],
+    [judgedV1 ? 'Verdict on your idea' : `Verdict on the council's version (v${rnd.proposal_version})`,
+      syn.verdict, syn.confidence, syn.verdict_rationale],
+  ].filter(Boolean);
   return (
     <div className="chairman">
-      <h5>{rnd.proposal_version === 1 ? 'Verdict on your idea' : `Verdict on the council's version (v${rnd.proposal_version})`}</h5>
-      <div className={`verdict verdict-${syn.verdict}`}>
-        {syn.verdict.toUpperCase()} <small>confidence {syn.confidence.toFixed(2)}</small>
-      </div>
-      <p>{syn.verdict_rationale}</p>
-      {rnd.proposal_version !== 1 && syn.idea_verdict && (
-        <>
-          <h5>Verdict on your idea</h5>
-          <div className={`verdict verdict-${syn.idea_verdict}`}>
-            {syn.idea_verdict.toUpperCase()} <small>confidence {syn.idea_confidence.toFixed(2)}</small>
+      {verdicts.map(([title, verdict, confidence, why]) => (
+        <div key={title}>
+          <h5>{title}</h5>
+          <div className={`verdict verdict-${verdict}`}>
+            {verdict.toUpperCase()} <small>confidence {confidence.toFixed(2)}</small>
           </div>
-          <p>{syn.idea_rationale}</p>
-        </>
-      )}
+          <p>{why}</p>
+        </div>
+      ))}
       {rnd.synthesis_call?.substituted && <Badge kind="subst">chairman backup model used</Badge>}
       <h5>Top risks</h5>
       <ul>{syn.top_risks.map((r, i) => <li key={i}><b>{r.label}</b> [{r.status}] {r.risk} <span className="muted small">{r.evidence}</span></li>)}</ul>
