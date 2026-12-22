@@ -154,6 +154,12 @@ export function StepPanel({ session, onContinue }) {
   );
 }
 
+function CallCost({ call }) {
+  if (call.cost_usd == null) return '–';
+  const usd = '$' + call.cost_usd.toFixed(4);
+  return call.cost_estimated ? <span title="It never answered, so this is the most it can cost">≤ {usd}</span> : usd;
+}
+
 export function CallsTable({ sessionId, refreshKey }) {
   const [calls, setCalls] = useState(null);
   const [error, setError] = useState(null);
@@ -167,7 +173,7 @@ export function CallsTable({ sessionId, refreshKey }) {
     <div>
       <p className="small">{calls.length} calls · {failed} failed attempts · {calls.filter((c) => c.substituted).length} by backup models · {calls.filter((c) => c.json_repair !== 'none').length} JSON repairs</p>
       <table className="grid calls">
-        <thead><tr><th>Time</th><th>Rnd</th><th>Stage</th><th>Seat</th><th>Requested</th><th>Answered</th><th>ms</th><th>Tokens</th><th>Status</th></tr></thead>
+        <thead><tr><th>Time</th><th>Rnd</th><th>Stage</th><th>Seat</th><th>Requested</th><th>Answered</th><th>ms</th><th>Tokens</th><th>Cost</th><th>Status</th></tr></thead>
         <tbody>
           {calls.map((c, i) => (
             <tr key={i} className={c.status === 'ok' ? '' : c.status === 'repaired' ? 'row-warn' : 'row-err'}>
@@ -179,6 +185,7 @@ export function CallsTable({ sessionId, refreshKey }) {
               <td className="small">{shortModel(c.answered_model)}</td>
               <td>{c.latency_ms}</td>
               <td className="small">{c.prompt_tokens ?? '–'}/{c.completion_tokens ?? '–'}</td>
+              <td className="small"><CallCost call={c} /></td>
               <td className="small">{c.status}{c.json_repair !== 'none' && ` (${c.json_repair} repair)`}{c.error && <div className="muted">{c.error}</div>}</td>
             </tr>
           ))}

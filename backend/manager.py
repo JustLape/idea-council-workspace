@@ -76,6 +76,10 @@ class Manager:
                     s.stop_evidence = "The server stopped while this session was running. Press Resume to continue."
                     if s.rounds and s.rounds[-1].status == "running":
                         s.rounds[-1].status = "partial"
+                    # The call log is written after every call, the session only after every stage.
+                    calls = self.store.calls(s.id)
+                    s.calls_used = max(s.calls_used, sum(1 for c in calls if c.get("billed", True)))
+                    s.cost_usd = max(s.cost_usd, round(sum(c.get("cost_usd") or 0.0 for c in calls), 6))
                     self.store.save(s)
                     out.append(s.id)
         return out
@@ -240,7 +244,8 @@ class Manager:
         usage = UsageTracker(self.data_dir / "usage-mock") if s.mock else self.usage
         log_dir = self.data_dir / "logs-mock" if s.mock else self.log_dir
         gw = Gateway(cfg, client, usage, SessionCallLog(log_dir, self.store, s.id), on_event=emit,
-                     session_calls=s.calls_used, session_cost=s.cost_usd, sleep=self._sleep, clock=self._clock)
+                     session_calls=s.calls_used, session_cost=s.cost_usd,
+                     session_cost_estimated=s.cost_estimated_usd, sleep=self._sleep, clock=self._clock)
 
         def save() -> None:
             s.updated_at = utcnow()

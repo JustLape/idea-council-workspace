@@ -8,13 +8,14 @@ from __future__ import annotations
 
 from collections import Counter
 
+from .costs import spent_text
 from .engine.loop import unchecked_points
 from .engine.schemas import SEVERITY_RANK, Point, Session
 
 STATE_TEXT = {
     "exhausted": "Exhausted: the council ran out of new points that hold up",
     "max_rounds": "Stopped at the round limit (not exhausted)",
-    "budget": "Stopped by the call budget (not exhausted)",
+    "budget": "Stopped by the budget (not exhausted)",
     "stopped": "Stopped by the user",
     "error": "Stopped by an error",
     "awaiting_input": "Paused: waiting for your input (step mode)",
@@ -85,10 +86,11 @@ def render_report(s: Session) -> str:
     out += [
         f"- Session `{s.id}` · config `{s.config_id}` · mode {s.mode} · {len(s.rounds)} round(s)",
         f"- Model calls used: {s.calls_used} · failed calls/seats: {s.failures} · backup substitutions: {s.substitutions}"
-        f" · money spent: ${s.cost_usd:.4f}",
+        f" · money spent: {spent_text(s.cost_usd, s.cost_estimated_usd)}",
         f"- Created {s.created_at} · updated {s.updated_at}",
         "",
     ]
+    out += [f"> Note: {w}\n" for w in s.warnings]
     if last_syn:
         out += ["## Verdict", "",
                 f"**{last_syn.verdict.upper()}** (confidence {last_syn.confidence:.2f}). {last_syn.verdict_rationale}", ""]

@@ -6,6 +6,7 @@ Authorization header. They are never logged, stored or put into error messages.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import time
 from email.utils import parsedate_to_datetime
@@ -90,6 +91,7 @@ class HTTPClient:
         self.timeout_s = timeout_s
         self._clients: dict[str, httpx.AsyncClient] = {}
         self.model_prices: dict[str, dict[str, tuple[float, float]]] = {}  # filled by list_models
+        self.top_prices: dict[str, dict[str, tuple[float, float]]] = {}  # filled by load_top_prices
 
     def _client(self, name: str) -> httpx.AsyncClient:
         if name not in self._clients:
@@ -148,9 +150,12 @@ class HTTPClient:
                 "/chat/completions", headers=self._headers(prov), json=self.build_payload(req, prov),
                 timeout=httpx.Timeout(limit, connect=15),
             )
-        except httpx.TimeoutException as e:
+        except (httpx.ReadTimeout, httpx.WriteTimeout) as e:
             raise LLMError("timeout", f"no answer within {limit:.0f}s ({type(e).__name__})") from None
-        except httpx.HTTPError as e:
+        except (httpx.ReadError, httpx.WriteError, httpx.RemoteProtocolError, httpx.DecodingError) as e:
+            # Broke off after sending: the model may well finish, and the call is billed.
+            raise LLMError("disconnected", f"connection lost: {type(e).__name__}: {e}"[:300]) from None
+        except httpx.HTTPError as e:  # could not connect: nothing was sent
             raise LLMError("network", f"{type(e).__name__}: {e}"[:300]) from None
 
         if resp.status_code >= 400:
@@ -164,21 +169,24 @@ class HTTPClient:
             data = resp.json()
         except (json.JSONDecodeError, ValueError):
             raise LLMError("server", "response was not JSON", resp.status_code) from None
-        if isinstance(data, dict) and data.get("error") and not data.get("choices"):
+        if not isinstance(data, dict):
+            raise LLMError("server", "response was not a JSON object", resp.status_code)
+        usage = data.get("usage") or {}  # read first: an answer without text is billed too
+        if data.get("error") and not data.get("choices"):
             err = data["error"]
             msg = err.get("message", str(err)) if isinstance(err, dict) else str(err)
             code = err.get("code") if isinstance(err, dict) else None
             status = code if isinstance(code, int) else None
-            raise LLMError(classify_status(status or 500, str(msg)), str(msg), status)
+            raise LLMError(classify_status(status or 500, str(msg)), str(msg), status, usage=usage)
         choices = data.get("choices") or []
         if not choices:
-            raise LLMError("empty", "response had no choices", resp.status_code)
+            raise LLMError("empty", "response had no choices", resp.status_code, usage=usage)
         choice = choices[0]
         if choice.get("error"):
             err = choice["error"]
             code = err.get("code") if isinstance(err, dict) else None
             msg = err.get("message", str(err)) if isinstance(err, dict) else str(err)
-            raise LLMError(classify_status(code if isinstance(code, int) else 500, msg), msg, code)
+            raise LLMError(classify_status(code if isinstance(code, int) else 500, msg), msg, code, usage=usage)
         message = choice.get("message") or {}
         content = message.get("content")
         if isinstance(content, list):  # content parts
@@ -187,12 +195,11 @@ class HTTPClient:
         finish = choice.get("finish_reason")
         if not content:
             kind = "truncated" if finish == "length" else "empty"
-            raise LLMError(kind, f"model returned no text (finish_reason={finish})", resp.status_code)
+            raise LLMError(kind, f"model returned no text (finish_reason={finish})", resp.status_code, usage=usage)
 
         routed = resp.headers.get("x-routed-via")  # FreeLLMAPI: "<platform>/<model>"
         answered = data.get("model") or (routed.split("/", 1)[1] if routed and "/" in routed else None)
         upstream = data.get("provider") or (routed.split("/", 1)[0] if routed else None)
-        usage = data.get("usage") or {}
         annotations = [
             a.get("url_citation", a)
             for a in (message.get("annotations") or [])
@@ -228,12 +235,28 @@ class HTTPClient:
             for m in items if isinstance(m, dict) and "id" in m
         }
 
+    async def load_top_prices(self, provider: str, models: list[str]) -> list[str]:
+        """The price of each model's dearest host. OpenRouter picks the host per request, and the hosts of one
+        model differ up to 35x (seen 2026-12-22), so the list price does not bound a call's cost.
+        Returns the models whose hosts could not be read."""
+        top = self.top_prices.setdefault(provider, {})
+
+        async def one(model: str) -> None:
+            resp = await self._client(provider).get(
+                f"/models/{model}/endpoints", headers=self._headers(self.providers[provider]), timeout=20)
+            resp.raise_for_status()
+            prices = [e["pricing"] for e in resp.json()["data"]["endpoints"]]
+            top[model] = (max(float(p["prompt"]) for p in prices), max(float(p["completion"]) for p in prices))
+
+        done = await asyncio.gather(*(one(m) for m in models), return_exceptions=True)
+        return [m for m, r in zip(models, done) if isinstance(r, Exception)]
+
     async def key_status(self, provider: str) -> dict[str, Any] | None:
         """OpenRouter key quota (GET /key). Only non-secret fields are returned."""
         prov = self.providers[provider]
         if prov.kind != "openrouter" or not prov.api_key():
             return None
-        resp = await self._client(provider).get("/key", headers=self._headers(prov))
+        resp = await self._client(provider).get("/key", headers=self._headers(prov), timeout=20)
         if resp.status_code >= 400:
             return {"error": f"{resp.status_code}: {_error_message(resp)[:200]}"}
         d = resp.json().get("data", {})

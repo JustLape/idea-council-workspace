@@ -1,7 +1,7 @@
 """The single path every model call goes through.
 
 Per call: budget check -> rate limit (token bucket per provider) -> concurrency cap ->
-HTTP attempt -> classify errors -> exponential backoff on 429/5xx/timeouts (honouring
+money reserved (spend.py) -> HTTP attempt -> classify errors -> exponential backoff on 429/5xx/timeouts (honouring
 Retry-After) -> one retry -> backup model (marked as a substitution) -> JSON parse,
 local repair, one repair call. Every attempt becomes a CallRecord that is logged to
 data/logs/, counted in the budgets and pushed to the UI. Nothing fails silently.
@@ -20,11 +20,14 @@ from typing import Any, Callable, TypeVar
 
 from pydantic import BaseModel
 
-from ..costs import call_cost, price_of
 from ..council_config import CouncilConfig, ModelRole
 from .limits import BudgetExceeded, Sleep, TokenBucket, UsageTracker, utc_day
+from .spend import Spend
 from .structured import parse_structured, repair_prompt
-from .types import MODEL_COOLDOWN_S, TIMEOUT_COOLDOWN_S, NOT_BILLED, PROVIDER_WIDE, WAIT_AND_RETRY, CallRecord, JsonMode, LLMClient, LLMError, LLMRequest
+from .types import (
+    MODEL_COOLDOWN_S, NOT_BILLED, PROVIDER_WIDE, TIMEOUT_COOLDOWN_S, WAIT_AND_RETRY, CallRecord, JsonMode, LLMClient,
+    LLMError, LLMRequest, LLMResponse,
+)
 
 log = logging.getLogger("idea_council.calls")
 T = TypeVar("T", bound=BaseModel)
@@ -86,6 +89,7 @@ class Gateway:
         on_event: Callable[[dict], None] | None = None,
         session_calls: int = 0,
         session_cost: float = 0.0,
+        session_cost_estimated: float = 0.0,
         sleep: Sleep = asyncio.sleep,
         clock: Callable[[], float] = time.monotonic,
     ):
@@ -95,7 +99,7 @@ class Gateway:
         self.call_log = call_log
         self.on_event = on_event or (lambda e: None)
         self.session_calls = session_calls
-        self.session_cost = session_cost
+        self.spend = Spend(cfg, client, clock, self.on_event, session_cost, session_cost_estimated)
         self._timeouts: dict[tuple[str, str], int] = {}
         self._sleep = sleep
         self._sem = asyncio.Semaphore(cfg.budgets.max_parallel)
@@ -109,21 +113,24 @@ class Gateway:
         self._cool_reason: dict[tuple[str, str], str] = {}
         self.records: list[CallRecord] = []
 
+    @property
+    def session_cost(self) -> float:
+        return self.spend.total
+
     # ------------------------------------------------------------------ capabilities
 
     async def load_capabilities(self) -> dict[str, str]:
-        """Fetch each enabled provider's model list (not a model call). Returns errors by provider."""
+        """Fetch each enabled provider's model list and prices (no model calls). Returns errors by provider."""
         errors: dict[str, str] = {}
         lister = getattr(self.client, "list_models", None)
-        if lister is None:
-            return errors
         for name, prov in self.cfg.providers.items():
-            if not prov.enabled:
+            if lister is None or not prov.enabled:
                 continue
             try:
                 self.caps[name] = await lister(name)
             except Exception as e:  # noqa: BLE001 - reported to the user, not swallowed
                 errors[name] = f"{type(e).__name__}: {e}"[:200]
+        await self.spend.start()
         return errors
 
     def missing_models(self) -> list[str]:
@@ -148,16 +155,6 @@ class Gateway:
             return "object"
         return "prompt"
 
-    def _charge(self, rec: CallRecord, resp, provider: str, model: str) -> None:
-        """Record what this call cost (provider's figure, else tokens x live price) and add it up."""
-        cost = resp.cost
-        if cost is None:
-            prices = getattr(self.client, "model_prices", {})
-            cost = call_cost(price_of(prices, provider, model), resp.prompt_tokens, resp.completion_tokens)
-        if cost is not None:
-            rec.cost_usd = float(cost)
-            self.session_cost += float(cost)
-
     def _known(self, provider: str, model: str) -> bool:
         """True if the provider's model list gave this model's supported parameters."""
         return bool(self.caps.get(provider, {}).get(model))
@@ -174,10 +171,6 @@ class Gateway:
             raise BudgetExceeded(
                 "session", f"session call budget reached ({self.session_calls}/{b.max_calls_per_session})"
             )
-        if b.max_cost_per_session_usd is not None and self.session_cost >= b.max_cost_per_session_usd:
-            raise BudgetExceeded(
-                "cost", f"session money cap reached (${self.session_cost:.4f} of ${b.max_cost_per_session_usd:.2f})"
-            )
         self.usage.check(provider, self.cfg.providers[provider].max_calls_per_day, b.max_calls_per_day)
 
     def _record(self, rec: CallRecord, mine: list[CallRecord] | None = None) -> None:
@@ -193,30 +186,49 @@ class Gateway:
             return min(err.retry_after, b.backoff_max_s)
         return min(b.backoff_base_s * (2 ** (attempt - 1)) + random.uniform(0, 0.5), b.backoff_max_s)
 
-    async def _attempt(self, req: LLMRequest, rec: CallRecord):
+    async def _attempt(self, req: LLMRequest, rec: CallRecord) -> LLMResponse:
         self._budget_check(req.provider)
         await self._buckets[req.provider].acquire()
         async with self._sem:
-            self._budget_check(req.provider)  # re-check: parallel calls may have used it up
-            # Reserve the call first (parallel calls must not overshoot the budget) and refund it
-            # if the request never reached a model: OpenRouter does not bill those (seen 2026-12-21).
-            self.session_calls += 1
-            self.usage.add(req.provider)
-            start = time.perf_counter()
-            limit = req.timeout_s or self.cfg.budgets.call_timeout_s
+            worst = self.spend.worst_case(req)
+            await self.spend.reserve(worst)  # may wait for running calls, whose real cost is usually lower
             try:
-                resp = await asyncio.wait_for(self.client.complete(req), timeout=limit + 5)
-            except asyncio.TimeoutError:
-                raise LLMError("timeout", f"no answer within {limit:.0f}s") from None
-            except LLMError as e:
-                if e.kind in NOT_BILLED:
-                    rec.billed = False
-                    self.session_calls -= 1
-                    self.usage.refund(req.provider)
-                raise
+                self._budget_check(req.provider)  # re-check: parallel calls may have used it up
+                # Count the call first (parallel calls must not overshoot the budget) and refund it
+                # if the request never reached a model: OpenRouter does not bill those (seen 2026-12-21).
+                self.session_calls += 1
+                self.usage.add(req.provider)
+                return await self._send(req, rec, worst)
             finally:
-                rec.latency_ms = int((time.perf_counter() - start) * 1000)
-        return resp
+                self.spend.release(worst)
+
+    async def _send(self, req: LLMRequest, rec: CallRecord, worst: float | None) -> LLMResponse:
+        start = time.perf_counter()
+        limit = req.timeout_s or self.cfg.budgets.call_timeout_s
+        reply: LLMResponse | LLMError
+        cancelled: asyncio.CancelledError | None = None
+        try:
+            reply = await asyncio.wait_for(self.client.complete(req), timeout=limit + 5)
+        except asyncio.TimeoutError:
+            reply = LLMError("timeout", f"no answer within {limit:.0f}s")
+        except asyncio.CancelledError as e:
+            # Stop button. The model runs on and the call is billed, so it is counted and logged like any other.
+            reply, cancelled = LLMError("cancelled", "stopped while the model was answering"), e
+        except LLMError as e:
+            reply = e
+        rec.latency_ms = int((time.perf_counter() - start) * 1000)
+        self.spend.charge(rec, req, reply, worst)
+        if isinstance(reply, LLMResponse):
+            return reply
+        rec.status, rec.error_kind, rec.error, rec.http_status = "error", reply.kind, str(reply), reply.status
+        if reply.kind in NOT_BILLED:
+            rec.billed = False
+            self.session_calls -= 1
+            self.usage.refund(req.provider)
+        if cancelled is not None:
+            self._record(rec)
+            raise cancelled
+        raise reply
 
     async def call(
         self,
@@ -290,7 +302,6 @@ class Gateway:
                             break
                         raise
                     except LLMError as e:
-                        rec.status, rec.error_kind, rec.error, rec.http_status = "error", e.kind, str(e), e.status
                         self._record(rec, mine)
                         last_err = e
                         if e.kind == "unsupported_param" and mode in _DEGRADE:
@@ -324,8 +335,6 @@ class Gateway:
 
                     rec.answered_model = resp.answered_model or model
                     rec.upstream_provider = resp.upstream_provider
-                    rec.prompt_tokens, rec.completion_tokens = resp.prompt_tokens, resp.completion_tokens
-                    self._charge(rec, resp, provider, model)
                     if out_cls is None:
                         self._record(rec, mine)
                         return self._success(result, resp, None, model, provider, is_backup)

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import { api } from '../api';
 import { EMPTY_LIVE, liveReducer } from '../live';
-import { STATE_LABEL, seatNames, sortPoints } from '../util';
+import { STATE_LABEL, seatNames, sortPoints, spentText } from '../util';
 import { Badge, PointCard, Tabs } from './common';
 import { CallsTable, LedgerPanel, LiveStatus, ProposalHistory, ReportView, StepPanel } from './Panels';
 import RoundView from './RoundView';
@@ -79,7 +79,7 @@ export default function SessionView({ sessionId, onChanged }) {
           <div className="small muted">
             {s.config_snapshot?.name || s.config_id} · {s.mode} mode{s.mock && ' · DEMO (fake models)'} · {s.rounds.length}/
             {s.max_rounds} rounds · {s.calls_used} calls · {s.failures} failures · {s.substitutions} substitutions
-            {s.cost_usd > 0 && ` · ` + '$' + s.cost_usd.toFixed(4) + ' spent'}
+            {s.cost_usd > 0 && ` · ${spentText(s)}`}
           </div>
         </div>
         <div className="head-actions">

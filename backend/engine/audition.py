@@ -13,7 +13,6 @@ One idea and one run per model is a small sample: the scores show clear gaps, no
 
 from __future__ import annotations
 
-import asyncio
 import math
 import random
 import re
@@ -23,9 +22,8 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 from ..council_config import ModelRole, model_family
-from ..llm.limits import BudgetExceeded
 from . import prompts
-from .context import Ctx
+from .context import Ctx, run_all
 from .novelty import similarity
 from .schemas import SEVERITY_RANK, CritiqueOut, PointDraft, RoundRecord, Session, SynthesisOut
 from .synthesis import build_inputs
@@ -277,7 +275,7 @@ async def run_task(c: Ctx, task: str, models: dict[str, str], judges: dict[str, 
         e.judge, e.judge_votes, e.comments = None, [], []
         e.rule = (synthesis_rule_score(e.synthesis, set(s.points)) if e.synthesis is not None
                   else critique_rule_score(e.points, ledger_ids))
-    fresh = await gather_or_stop([one(m, p) for m, p in models.items() if m not in old])
+    fresh = await run_all([one(m, p) for m, p in models.items() if m not in old])
     entries = [*old.values(), *fresh]
     if not is_chair:
         mark_unique(entries, ledger_ids)
@@ -300,18 +298,6 @@ async def run_task(c: Ctx, task: str, models: dict[str, str], judges: dict[str, 
         if e.judge_votes:
             e.judge = round(sum(e.judge_votes) / len(e.judge_votes), 3)
     return entries
-
-
-async def gather_or_stop(coros: list) -> list:
-    """Run in parallel; a budget stop cancels the rest and is re-raised (partial results are lost
-    for this task only; earlier tasks are kept by the caller)."""
-    tasks = [asyncio.ensure_future(co) for co in coros]
-    try:
-        return list(await asyncio.gather(*tasks))
-    except BudgetExceeded:
-        for t in tasks:
-            t.cancel()
-        raise
 
 
 def framed_copy(s: Session) -> Session:

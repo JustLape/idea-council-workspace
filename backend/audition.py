@@ -292,6 +292,9 @@ async def run(args: argparse.Namespace) -> int:
         _err(f"Audition stopped: {e}")
         return 1
     finally:
+        missed = await gw.spend.settle()
+        if missed:
+            _out(f"WARNING: {missed}")
         if hasattr(client, "aclose"):
             await client.aclose()
 

@@ -7,7 +7,8 @@ from backend.llm.mock import MockLLM
 
 
 class PricedMock(MockLLM):
-    """Mock that reports a provider cost on every successful call, like OpenRouter's usage.cost."""
+    """Reports a cost on every successful call, like OpenRouter's usage.cost. The price itself is unknown, so
+    nothing can be reserved: calls that already run may still pass the cap (test_spend.py has known prices)."""
 
     def __init__(self, cost: float, **kw):
         super().__init__(**kw)

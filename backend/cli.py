@@ -20,6 +20,7 @@ import re
 import sys
 from pathlib import Path
 
+from .costs import spent_text
 from .council_config import ROOT, list_configs, load_config
 from .engine.schemas import UserInput
 from .llm.client import HTTPClient
@@ -195,7 +196,8 @@ async def run(args: argparse.Namespace) -> int:
     path = out_dir / f"{dt.date.today().isoformat()}-{slugify(name)}{'-demo' if s.mock else ''}.md"
     path.write_text(render_report(s), encoding="utf-8")
     _out(f"\nResult: {s.state} - {s.stop_evidence or s.error or s.stop_reason}")
-    _out(f"Calls: {s.calls_used} · failures: {s.failures} · substitutions: {s.substitutions} · cost: ${s.cost_usd:.4f}")
+    _out(f"Calls: {s.calls_used} · failures: {s.failures} · substitutions: {s.substitutions} · "
+         f"cost: {spent_text(s.cost_usd, s.cost_estimated_usd)}")
     _out(f"REPORT: {path}")
     return 1 if s.state == "error" else 0
 

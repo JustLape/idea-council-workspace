@@ -147,11 +147,11 @@ class Runner:
         if evidence is not None:
             self.s.stop_evidence = evidence
         self.s.updated_at = utcnow()
-        self.s.calls_used, self.s.cost_usd = self.c.gw.session_calls, round(self.c.gw.session_cost, 6)
+        self.c.sync_spend()
         self.c.save()
         self.c.emit({"type": "state", "state": state, "stop_reason": self.s.stop_reason,
                      "stop_evidence": self.s.stop_evidence, "calls_used": self.s.calls_used,
-                     "cost_usd": self.s.cost_usd})
+                     "cost_usd": self.s.cost_usd, "cost_estimated_usd": self.s.cost_estimated_usd})
 
     def budget_preflight(self) -> str | None:
         """Refuse to start a round the remaining budget cannot finish."""
@@ -190,7 +190,11 @@ class Runner:
                     self._set_state("budget", "call budget", problem)
                     return
                 await run_round(self.c, new_round(self.c))
-                self.s.calls_used, self.s.cost_usd = self.c.gw.session_calls, round(self.c.gw.session_cost, 6)
+                missed = await self.c.gw.spend.settle()
+                if missed:
+                    self.s.warnings.append(missed)
+                    self.c.emit({"type": "warning", "message": missed})
+                self.c.sync_spend()
                 done, why = check_exhausted(self.s, cfg.stop, cfg.budgets.max_evidence_attempts_per_point)
                 if done:
                     self._set_state("exhausted", "exhausted", why)
@@ -201,7 +205,7 @@ class Runner:
                     return
         except BudgetExceeded as e:
             self._finish_partial()
-            self._set_state("budget", "call budget", e.message)
+            self._set_state("budget", "money cap" if e.scope == "cost" else "call budget", e.message)
         except asyncio.CancelledError:
             self._finish_partial()
             self._set_state("stopped", "stopped by user", "Stopped while a round was running; that round is marked partial.")

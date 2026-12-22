@@ -19,6 +19,15 @@ export const VERIFY_LABEL = {
   unverified: 'unverified',
 };
 
+/** Money spent, in words that say how sure the figure is (same wording as the report). */
+export function spentText(session) {
+  const usd = (x) => '$' + x.toFixed(4);
+  const unsure = session.cost_estimated_usd || 0;
+  return unsure > 0
+    ? `${usd(session.cost_usd)} spent at most (${usd(unsure)} of it is the highest price of calls that never answered)`
+    : `${usd(session.cost_usd)} spent`;
+}
+
 export function shortModel(model) {
   if (!model) return '?';
   const name = model.includes('/') ? model.split('/').slice(1).join('/') : model;

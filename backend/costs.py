@@ -35,6 +35,13 @@ def call_cost(price: tuple[float, float] | None, prompt_tokens: int | None, comp
     return prompt_tokens * price[0] + completion_tokens * price[1]
 
 
+def spent_text(cost_usd: float, estimated_usd: float) -> str:
+    """Money spent, in words that say how sure the figure is."""
+    if estimated_usd <= 0:
+        return f"${cost_usd:.4f}"
+    return f"${cost_usd:.4f} at most (${estimated_usd:.4f} of it is the highest price of calls that never answered)"
+
+
 def uses_paid_models(cfg: CouncilConfig) -> bool:
     return any(not is_free_model(r.model) for r in cfg.roles().values())
 

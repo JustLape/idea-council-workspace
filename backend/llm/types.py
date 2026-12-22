@@ -10,18 +10,21 @@ from pydantic import BaseModel, Field
 JsonMode = Literal["schema", "object", "prompt"]
 
 ErrorKind = Literal[
-    "rate_limit", "server", "timeout", "network", "auth", "payment", "forbidden",
+    "rate_limit", "server", "timeout", "network", "disconnected", "cancelled", "auth", "payment", "forbidden",
     "bad_request", "unsupported_param", "not_found", "empty", "truncated", "invalid_json",
     "budget", "unknown",
 ]
 
-RETRYABLE: set[str] = {"rate_limit", "server", "timeout", "network", "empty", "truncated"}
+RETRYABLE: set[str] = {"rate_limit", "server", "timeout", "network", "disconnected", "empty", "truncated"}
 # Model-specific trouble upstream (free endpoints are shared): skip to the next model at once
 # and avoid this model for a while, instead of retrying it and burning quota.
 MODEL_COOLDOWN_S: dict[str, float] = {"upstream_busy": 120, "unavailable": 900}
 # Refusals that never reached a model: not counted against budgets.
 NOT_BILLED: set[str] = {"upstream_busy", "unavailable", "rate_limit", "quota", "auth", "payment", "forbidden",
                         "network", "not_found", "unsupported_param"}
+# The request reached a model, but no cost came back. OpenRouter lets such a call run on and bills it in full
+# (docs, checked 2026-12-22), so it is counted at the most it can cost.
+COST_UNKNOWN: set[str] = {"timeout", "disconnected", "cancelled", "empty", "truncated"}
 # Failures for which waiting and trying the whole chain again is worth it (they cost nothing).
 WAIT_AND_RETRY: set[str] = {"upstream_busy", "unavailable", "rate_limit"}
 # Errors where the same provider will refuse a backup model too.
@@ -67,12 +70,17 @@ class LLMError(Exception):
         message: str,
         status: int | None = None,
         retry_after: float | None = None,
+        usage: dict[str, Any] | None = None,
     ):
         super().__init__(message)
         self.kind = kind
         self.message = message[:400]
         self.status = status
         self.retry_after = retry_after
+        # What the provider reported for this failed call: an answer without text is billed too.
+        self.cost: float | None = (usage or {}).get("cost")
+        self.prompt_tokens: int | None = (usage or {}).get("prompt_tokens")
+        self.completion_tokens: int | None = (usage or {}).get("completion_tokens")
 
     @property
     def retryable(self) -> bool:
@@ -92,7 +100,8 @@ class CallRecord(BaseModel):
 
     ts: str = Field(default_factory=utcnow)
     billed: bool = True  # False when the request never reached a model (busy/degraded/network refusal)
-    cost_usd: float | None = None  # provider-reported, else estimated from tokens x live price
+    cost_usd: float | None = None  # provider-reported, else tokens x live price
+    cost_estimated: bool = False  # True: the call never answered, so cost_usd is the most it can cost
     reasoning_effort: str | None = None
     session_id: str | None = None
     round: int | None = None
