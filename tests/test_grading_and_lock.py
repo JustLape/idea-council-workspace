@@ -1,12 +1,14 @@
 """Independent severity grading, and the plan lock in late rounds."""
 
+from typing import get_args
+
 import pytest
 
 from backend.engine import prompts
 from backend.engine.critique import run_framing
-from backend.engine.novelty import run_novelty
+from backend.engine.novelty import CHANGE_SEVERITY, run_novelty
 from backend.engine.round import new_round, run_round
-from backend.engine.schemas import JudgmentRecord, NoveltyJudgment, Point, RoundRecord, SynthesisOut, UserInput
+from backend.engine.schemas import ChangeKind, JudgmentRecord, NoveltyJudgment, Point, RoundRecord, SynthesisOut, UserInput
 from backend.engine.synthesis import apply_synthesis, plan_unlockers
 from backend.llm.mock import MockLLM
 from backend.report import render_report
@@ -45,7 +47,7 @@ async def test_grader_does_not_see_the_critics_severity(make_ctx):
     listing = text.split("CANDIDATE POINTS\n")[1].split("\n\nTASK")[0]
     assert "Knurling" in listing and "[risk]" in listing
     assert not any(word in listing for word in ("/high", "/medium", "/low", "/fatal"))
-    assert prompts.SEVERITY_SCALE in text and "CURRENT PROPOSAL" in text
+    assert prompts.CHANGE_KINDS in text and "CURRENT PROPOSAL" in text
 
 
 async def test_missing_grades_keep_the_critics_severity_and_say_so(make_ctx):
@@ -58,9 +60,12 @@ async def test_missing_grades_keep_the_critics_severity_and_say_so(make_ctx):
 
 
 def test_grade_parsing():
-    assert NoveltyJudgment(label="N01", verdict="new", severity="Critical").severity == "fatal"
-    assert NoveltyJudgment(label="N01", verdict="new", severity="?").severity is None
-    assert NoveltyJudgment(label="N01", verdict="new").severity is None
+    def kind(**kw):
+        return NoveltyJudgment(label="N01", verdict="new", **kw).change_kind
+    assert kind(change_kind="Core plan") == "core_plan" and kind(change_kind="target-user") == "target_user"
+    assert kind(change_kind="?") is None and kind(change_kind=None) is None and kind() is None
+    assert set(CHANGE_SEVERITY) == set(get_args(ChangeKind))  # every kind has a grade
+    assert all(f"- {k}: " in prompts.CHANGE_KINDS for k in CHANGE_SEVERITY)  # and is explained to the judge
 
 
 def _late(c, *judged):

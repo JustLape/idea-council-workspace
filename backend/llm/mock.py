@@ -133,10 +133,12 @@ class MockLLM:
             for label, claim in cands:
                 dup = next((pid for pid, pc in prior if similarity(claim, pc) >= 0.6), None)
                 dup = dup or next((kl for kl, kc in kept if similarity(claim, kc) >= 0.6), None)
+                grade = next((v for k, v in self.grades.items() if k.lower() in claim.lower()), "fatal")
+                kinds = {"fatal": "idea", "high": "core_plan", "medium": "one_part", "low": "detail"}
                 out.append({"label": label, "verdict": "duplicate" if dup else "new", "duplicate_of": dup,
                             "reason": "rephrasing" if dup else "new mechanism",
                             "what_changes": "One part of the plan or the verdict.",
-                            "severity": next((v for k, v in self.grades.items() if k.lower() in claim.lower()), "fatal")})
+                            "change_kind": kinds.get(grade, grade)})
                 if not dup:
                     kept.append((label, claim))
             return {"judgments": out}

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from typing import Any, Literal
+from typing import Any, Literal, get_args
 
 from pydantic import BaseModel, Field, computed_field, field_validator
 
@@ -12,6 +12,7 @@ from ..llm.types import utcnow
 Severity = Literal["low", "medium", "high", "fatal"]
 PointType = Literal["risk", "opportunity", "alternative", "question"]
 EvidenceType = Literal["reasoning", "calculation", "source", "experiment"]
+ChangeKind = Literal["idea", "verdict", "goal", "target_user", "core_plan", "one_part", "detail", "nothing"]
 SEVERITY_RANK = {"low": 0, "medium": 1, "high": 2, "fatal": 3}
 
 _SYNONYMS: dict[str, dict[str, str]] = {
@@ -186,11 +187,11 @@ class NoveltyJudgment(BaseModel):
     verdict: Literal["new", "duplicate"]
     duplicate_of: str | None = None
     reason: str = ""
-    what_changes: str = ""  # asked before the grade, so the grade has to rest on it
-    severity: Severity | None = None  # the grader's own severity; None = it gave no usable grade
+    what_changes: str = ""  # asked first, so the kind has to match it
+    change_kind: ChangeKind | None = None  # novelty.CHANGE_SEVERITY turns it into a grade; None = unusable
 
-    _s = field_validator("severity", mode="before")(
-        lambda cls, v: _norm_enum("severity", v, tuple(SEVERITY_RANK), "") or None)
+    _k = field_validator("change_kind", mode="before")(lambda cls, v: _norm_enum(
+        "change_kind", re.sub(r"[\s-]+", "_", str(v or "").strip()), get_args(ChangeKind), "") or None)
 
     @field_validator("verdict", mode="before")
     @classmethod

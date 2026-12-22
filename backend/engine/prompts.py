@@ -32,6 +32,17 @@ SEVERITY_SCALE = """Severity scale: judge a point by what changes if it is true.
 - medium: it changes one significant part of the plan: a feature, or the budget or timeline by a lot.
 - low: a detail the builder can settle while building (a library, a setting, a limit, a header, an edge case)."""
 
+CHANGE_KINDS = """change_kind: the biggest thing that changes if the point is true.
+- idea: the idea should be dropped or rebuilt from scratch.
+- verdict: it alone flips the decision between pursue, pivot and kill.
+- goal: the author should aim at a different goal.
+- target_user: the plan serves the wrong user, or its main user does not need it.
+- core_plan: a different product should be built, the main product is unnecessary, or its main data or value does not hold.
+- one_part: the product stays the same product, and one feature, field, process, channel, metric, cost or date is fixed, added or removed.
+- detail: a setting, limit, wording or edge case to settle while building.
+- nothing: no change is needed.
+Alarming wording does not make a change bigger. If fixing one part answers the point, it is one_part, however serious that part is. If your sentence says a different or smaller product would do the job, it is core_plan, not one_part."""
+
 LATE_ROUND = ("This is a late round and the proposal is already detailed. Raise ONLY points of severity "
               "high or fatal on the scale above. Do not raise implementation details and do not propose "
               "extra services, infrastructure or settings. ")
@@ -58,7 +69,7 @@ REVIEW_EXAMPLE = """{
 
 NOVELTY_EXAMPLE = """{
   "judgments": [
-    {"label": "N01", "verdict": "new | duplicate", "duplicate_of": "P004 or N02 or null", "reason": "what is materially new, or what it repeats", "what_changes": "what in the plan or verdict changes if this is true", "severity": "low | medium | high | fatal"}
+    {"label": "N01", "verdict": "new | duplicate", "duplicate_of": "P004 or N02 or null", "reason": "what is materially new, or what it repeats", "what_changes": "what in the plan or verdict changes if this is true", "change_kind": "idea | verdict | goal | target_user | core_plan | one_part | detail | nothing"}
   ]
 }"""
 
@@ -245,12 +256,9 @@ def novelty(s: Session, prior: list[Point], candidates: list[tuple[str, Point, l
             "a new risk, new evidence or a new alternative. A rephrasing or a narrower/broader "
             "version of an earlier point or of another candidate is a 'duplicate': give the ID it "
             "repeats (an earlier P-id, or an N-id of a better candidate). Judge every candidate.\n"
-            "2. Grade every candidate's severity yourself, against the proposal above. First say in "
-            "what_changes what concretely changes if the point is true, then pick the level that matches "
-            "that change. Critics overstate severity: alarming wording is not a reason for a high grade. "
-            "'high' needs a different verdict, goal, target user or core plan; if the plan stands and "
-            "one part, setting, wording or step is adjusted, it is medium or low.\n\n"
-            f"{SEVERITY_SCALE}\n\n"
+            "2. For every candidate, duplicates too, first say in what_changes what concretely changes in the "
+            "proposal above if the point is true. Then pick the change_kind that matches your own sentence.\n\n"
+            f"{CHANGE_KINDS}\n\n"
             f"Return JSON shaped like:\n{NOVELTY_EXAMPLE}"
         ),
     ]

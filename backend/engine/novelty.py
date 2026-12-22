@@ -7,9 +7,11 @@
    a new mechanism, risk, evidence or alternative is new; a rephrasing is not.
 If the judge fails, undecided points are accepted as new and the round is marked degraded.
 
-The same judge call also grades each point's severity. It does not see the critic's own
-severity, and the lower of the two counts: critics told that only high points matter
-label nearly everything high. A point the judge did not grade keeps the critic's severity.
+The same judge call also grades each point's severity. The judge does not see the critic's
+own severity; it says what changes if the point is true and picks the kind of change, and
+CHANGE_SEVERITY turns that into a grade (asked for a grade directly, a model wrote "a different
+product" and still said medium). The lower of the two grades counts: critics told that only
+high points matter label nearly everything high. A point the judge did not grade keeps the critic's severity.
 """
 
 from __future__ import annotations
@@ -23,6 +25,8 @@ from .labels import assign_labels, normalize_label
 from .schemas import SEVERITY_RANK, NoveltyDecision, NoveltyOut, Point, RoundRecord
 
 LEXICAL_DUPLICATE = 0.8   # >= this: duplicate without a model call
+CHANGE_SEVERITY = {"idea": "fatal", "verdict": "high", "goal": "high", "target_user": "high", "core_plan": "high",
+                   "one_part": "medium", "detail": "low", "nothing": "low"}
 CLOSE_FOR_JUDGE = 0.3     # earlier points at least this similar are shown to the judge
 
 _STOP = set(
@@ -143,7 +147,8 @@ async def run_novelty(c: Ctx, rnd: RoundRecord) -> None:
                     continue
                 pid = labels[label]
                 target = None
-                grade = {"severity": j.severity, "severity_reason": j.what_changes[:300]}
+                grade = {"severity": CHANGE_SEVERITY.get(j.change_kind or ""),
+                         "severity_reason": f"{j.change_kind or 'no kind given'}: {j.what_changes[:300]}"}
                 if j.verdict == "duplicate" and j.duplicate_of:
                     raw = j.duplicate_of.strip().upper()
                     nl = normalize_label(raw, labels, prefix="N")
