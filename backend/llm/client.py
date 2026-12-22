@@ -86,6 +86,8 @@ def classify_status(status: int, message: str) -> str:
 class HTTPClient:
     """Sends chat-completion requests to the configured providers."""
 
+    costs_money = True
+
     def __init__(self, providers: dict[str, ProviderConfig], timeout_s: float = 180):
         self.providers = providers
         self.timeout_s = timeout_s

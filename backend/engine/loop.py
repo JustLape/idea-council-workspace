@@ -206,7 +206,8 @@ class Runner:
                     return
         except BudgetExceeded as e:
             self._finish_partial()
-            self._set_state("budget", "money cap" if e.scope == "cost" else "call budget", e.message)
+            why = {"cost": "money cap", "paid": "a paid model without a yes"}.get(e.scope, "call budget")
+            self._set_state("budget", why, e.message)
         except asyncio.CancelledError:
             self._finish_partial()
             self._set_state("stopped", "stopped by user", "Stopped while a round was running; that round is marked partial.")

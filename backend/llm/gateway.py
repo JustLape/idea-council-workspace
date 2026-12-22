@@ -92,6 +92,7 @@ class Gateway:
         session_cost_estimated: float = 0.0,
         sleep: Sleep = asyncio.sleep,
         clock: Callable[[], float] = time.monotonic,
+        allow_paid: bool = False,  # a person agreed to spend real money, up to the cap
     ):
         self.cfg = cfg
         self.client = client
@@ -99,7 +100,7 @@ class Gateway:
         self.call_log = call_log
         self.on_event = on_event or (lambda e: None)
         self.session_calls = session_calls
-        self.spend = Spend(cfg, client, clock, self.on_event, session_cost, session_cost_estimated)
+        self.spend = Spend(cfg, client, clock, self.on_event, session_cost, session_cost_estimated, allow_paid)
         self._timeouts: dict[tuple[str, str], int] = {}
         self._sleep = sleep
         self._sem = asyncio.Semaphore(cfg.budgets.max_parallel)
@@ -187,6 +188,7 @@ class Gateway:
         return min(b.backoff_base_s * (2 ** (attempt - 1)) + random.uniform(0, 0.5), b.backoff_max_s)
 
     async def _attempt(self, req: LLMRequest, rec: CallRecord) -> LLMResponse:
+        self.spend.permit(req)
         self._budget_check(req.provider)
         await self._buckets[req.provider].acquire()
         async with self._sem:

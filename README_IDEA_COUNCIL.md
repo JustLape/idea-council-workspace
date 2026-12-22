@@ -92,7 +92,7 @@ It also stops on:
   - Expected cost (live prices, rough: ~15.5k prompt + 5.5k output tokens per call, the averages of the first real paid run): ~$0.29 for round 1, ~$0.24 per later round, **~$0.77 for a full run to exhaustion**. A run that does not settle costs more, up to the cap.
   - **Hard cap: `max_cost_per_session_usd: 1.00`.** Before each call the app sets aside the most that call can cost (longest answer, dearest host) and stops with reason *budget* if that might not fit. So a run can end a little below the cap: from about $0.81 with `audited`.
   - **What counts.** Every paid call, including answers that were cut off or unusable. The cost comes from OpenRouter's own `usage.cost` when reported, otherwise tokens × live price. A call that timed out is billed but reports no cost, so its highest possible price counts until OpenRouter's own counter shows the real sum; such figures say "at most" or "≤". After every round the app compares itself with that counter, and says so if it had missed something.
-  - It never starts by accident: the UI shows the estimate and asks **Spend up to $1.00 and start**; the CLI needs `--allow-paid`.
+  - It never starts by accident: the UI shows the estimate and asks **Spend up to $1.00 and start**, and it asks again before **Resume** spends more; the CLI needs `--allow-paid`. Without that yes the app sends no paid call and no web search at all, also not when a free model fails and its backup is a paid one.
   - Spent money is shown in the session header, the CLI summary and the report.
 - Free model lists change. Before a run, click **Check models are available** in the UI, or run `--check-models`. Every seat has a backup model, and when it is used, it is shown as a substitution.
 
@@ -166,7 +166,7 @@ uv run python -m backend.cli --config council --check-models                  # 
   | 2 | Refused: over budget, no key or bad input |
 
 The Claude Code skill `.claude/skills/idea-council/SKILL.md` does the rest of the loop:
-1. Checks the cost and asks you first.
+1. Checks the cost, and asks you first when it costs money or more free calls than you have left today.
 2. Runs the CLI.
 3. Reads the report.
 4. Drafts cheap experiments for points that need real-world data.
@@ -196,16 +196,17 @@ The Claude Code skill `.claude/skills/idea-council/SKILL.md` does the rest of th
 
 ## Tests
 
-`uv run pytest -q` runs 219 offline tests on a fake LLM and a fake clock. They cover:
+`uv run pytest -q` runs 245 offline tests on a fake LLM and a fake clock. They cover:
 - JSON repair;
 - labels for more than 26 items;
 - novelty dedup, independent severity grading and the late-round plan lock;
 - the rulings of the evidence pass and the second look at them, the scope check, the two verdicts and the stop rule;
-- the money cap: cut-off answers, timeouts, calls running at the same time;
+- the money cap: cut-off answers, timeouts, calls running at the same time; no paid call without your yes;
 - budgets, the rate limiter, retries and backoff, and backup substitution;
 - daily-quota stops;
 - API, CLI and step mode;
-- a mock end-to-end run that is exhausted after exactly 3 rounds.
+- a mock end-to-end run that is exhausted after exactly 3 rounds;
+- rules of this repo: the prompts of the judges are locked to their last measurement, and the checks in `.githooks` keep keys, private files and private addresses out of commits and pushes (turn them on once per clone with `git config core.hooksPath .githooks`).
 
 Frontend checks: `cd frontend; npx eslint src; npm run build`.
 

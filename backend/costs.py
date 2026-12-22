@@ -43,7 +43,9 @@ def spent_text(cost_usd: float, estimated_usd: float) -> str:
 
 
 def uses_paid_models(cfg: CouncilConfig) -> bool:
-    return any(not is_free_model(r.model) for r in cfg.roles().values())
+    """Can a run with this config cost money? Backups count, because a run may end up on them. So does web search."""
+    return cfg.web_search.enabled or any(
+        not is_free_model(model) for role in cfg.roles().values() for model, _, _ in role.chain())
 
 
 def _typical(price: tuple[float, float] | None) -> float | None:

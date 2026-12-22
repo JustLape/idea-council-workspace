@@ -54,6 +54,8 @@ def _point(idx: int, rephrase: int = 0, severity: str | None = None) -> dict:
 
 
 class MockLLM:
+    costs_money = False
+
     def __init__(self, fail_plan: dict | None = None, fail_models: set[str] | dict[str, str] | None = None,
                  grades: dict[str, str | None] | None = None, drift: dict[int, str] | None = None,
                  grounds: dict[str, str] | None = None):

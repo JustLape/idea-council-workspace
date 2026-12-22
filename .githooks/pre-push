@@ -1,0 +1,17 @@
+#!/bin/sh
+# Stops a push whose history carries the private email address (the old history in backup/before-noreply does).
+stop() {
+  echo "push stopped: $1" >&2
+  exit 1
+}
+private=$(git config --global user.email)
+case "$private" in '' | *@users.noreply.github.com) exit 0 ;; esac
+none=0000000000000000000000000000000000000000
+while read -r _ sha _; do
+  [ "$sha" = "$none" ] && continue # a branch is being deleted there
+  for by in author committer; do
+    found=$(git log -1 --format=%h -i -F --$by="$private" "$sha" --) || stop "the check itself failed"
+    [ -z "$found" ] || stop "commits in it carry your private email address"
+  done
+done
+exit 0

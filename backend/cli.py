@@ -169,7 +169,7 @@ async def run(args: argparse.Namespace) -> int:
                 _err("Not started (over budget). Use --yes to run anyway, or a leaner config.")
                 return 2
 
-    s = m.create(idea, args.config, args.mode, args.max_rounds, mock=args.mock)
+    s = m.create(idea, args.config, args.mode, args.max_rounds, mock=args.mock, paid_ok=args.allow_paid)
     _out(f"Session {s.id}{' (DEMO: fake models)' if args.mock else ''}")
     seq = 0
     try:

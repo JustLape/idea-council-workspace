@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import { api } from '../api';
 import { EMPTY_LIVE, liveReducer } from '../live';
-import { STATE_LABEL, seatNames, sortPoints, spentText } from '../util';
+import { STATE_LABEL, seatNames, sortPoints, spentText, usd } from '../util';
 import { Badge, PointCard, Tabs, VerdictBlock } from './common';
 import { CallsTable, LedgerPanel, LiveStatus, ProposalHistory, ReportView, StepPanel } from './Panels';
 import RoundView from './RoundView';
@@ -14,6 +14,7 @@ export default function SessionView({ sessionId, onChanged }) {
   const [connError, setConnError] = useState(null);
   const [live, dispatch] = useReducer(liveReducer, EMPTY_LIVE);
   const [refreshKey, setRefreshKey] = useState(0);
+  const [paidResume, setPaidResume] = useState(null); // the cap and what is left of it, once resuming would cost money
   const timer = useRef(null);
 
   const load = useCallback(async () => {
@@ -71,6 +72,18 @@ export default function SessionView({ sessionId, onChanged }) {
     }
   };
 
+  // More rounds with paid models are more money: the server refuses them until the user has agreed here.
+  const resume = (confirm_paid) =>
+    act(async () => {
+      setPaidResume(null);
+      try {
+        await api.resume(s.id, { extra_rounds: 2, confirm_paid });
+      } catch (e) {
+        if (e.status !== 409 || e.detail?.message !== 'paid_confirm') throw e;
+        setPaidResume(e.detail.cost);
+      }
+    });
+
   return (
     <div className="session">
       <div className="session-head">
@@ -94,12 +107,24 @@ export default function SessionView({ sessionId, onChanged }) {
           )}
           {running && <button className="danger" onClick={() => act(() => api.stop(s.id))}>Stop</button>}
           {!running && DONE_STATES.includes(s.state) && s.state !== 'exhausted' && (
-            <button className="secondary" onClick={() => act(() => api.resume(s.id, { extra_rounds: 2 }))}>Resume (+2 rounds)</button>
+            <button className="secondary" onClick={() => resume(false)}>Resume (+2 rounds)</button>
           )}
           <a className="button secondary" href={api.reportUrl(s.id)} download>Export Markdown</a>
         </div>
       </div>
 
+      {paidResume && !running && (
+        <div className="confirm-box">
+          <p>
+            <b>This council uses PAID models: real money from your OpenRouter credits.</b> This session has spent{' '}
+            {usd(s.cost_usd)} of its {usd(paidResume.cap_usd)} cap.
+          </p>
+          <button onClick={() => resume(true)}>Spend up to {usd(paidResume.left_usd)} more and resume</button>{' '}
+          <button className="secondary" onClick={() => setPaidResume(null)}>
+            Cancel
+          </button>
+        </div>
+      )}
       {(s.stop_evidence || s.error) && !running && (
         <div className={`stop-banner state-${s.state}`}>
           <b>{STATE_LABEL[s.state]}:</b> {s.stop_evidence || s.error}

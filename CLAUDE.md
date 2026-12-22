@@ -1,61 +1,34 @@
-# CLAUDE.md - Technical notes for Idea Council
+# Idea Council
 
-Idea Council is built from Karpathy's llm-council. Several models from different families critique, stress-test and
-improve an idea over rounds. Every claim carries evidence or is labelled `unverified`. The council stops when it can
-show it has run out of new, useful points, or when a budget runs out. User docs: `README_IDEA_COUNCIL.md`.
+AI models from different families criticise an idea over several rounds, and a chairman rewrites the plan. A run ends when it can show that it has run out of new, useful points, or when a budget ends. Built from Karpathy's llm-council. `README_IDEA_COUNCIL.md` explains it for users.
 
-## Run
+## Commands
 
-- Windows: `start.bat` or `powershell -ExecutionPolicy Bypass -File .\start.ps1`. macOS/Linux: `./start.sh`.
-  - API: `uv run python -m backend.main`, on 127.0.0.1:8001 (local only).
-  - UI: `cd frontend; npm run dev`, on 127.0.0.1:5173. `/api` is proxied to 8001.
-- CLI: `uv run python -m backend.cli --idea-file idea.md --config lean --mode auto`. Add `--mock` for a free demo, `--dry-run` for cost, `--check-models` for availability.
-- Tests: `uv run pytest -q`. They are all offline and use the mock LLM and a fake clock.
-- Frontend checks: `cd frontend; npx eslint src; npm run build`.
-- Python is the system 3.14 (`[tool.uv] python-preference = "only-system"`). uv lives in `%USERPROFILE%\.local\bin`.
+- App: `start.bat` on Windows, `./start.sh` elsewhere. The API is on 127.0.0.1:8001 (`uv run python -m backend.main`), the page on 127.0.0.1:5173 (`cd frontend; npm run dev`).
+- Without the page: `uv run python -m backend.cli --idea-file idea.md --config lean`. `--mock` is a free demo, `--dry-run` shows the cost, `--check-models` shows what is available.
+- Tests: `uv run pytest -q`, all offline with fake models. Page: `cd frontend; npx eslint src; npm run build`.
+- Once per clone: `git config core.hooksPath .githooks` turns on the commit and push checks.
+- `uv` is in `%USERPROFILE%\.local\bin` if it is not on PATH.
 
-## Layout
+## Easy to get wrong
 
-| Path | What |
-|---|---|
-| `config/*.yaml` | Councils. `council.yaml` is the default (5 seats). `lean.yaml`, `mixed.yaml` and `paid.yaml` (cheap paid models, $1 cap) use `extends`, `enable_only` and `seat_overrides` |
-| `backend/council_config.py` | Pydantic config, YAML loading, model-family detection, diversity warnings, call estimates |
-| `backend/llm/client.py` | OpenAI-compatible HTTP client (OpenRouter, FreeLLMAPI). Maps errors to kinds; reads annotations and `X-Routed-Via` |
-| `backend/llm/gateway.py` | Every model call goes through `Gateway.call`. Covers budgets, the per-provider token bucket, the concurrency cap, timeouts, backoff on 429/5xx, the backup model (marked `substituted`), JSON mode fallback (schema, then object, then prompt), one LLM repair call, and per-attempt `CallRecord` logs |
-| `backend/llm/structured.py` | Lenient JSON extraction and repair |
-| `backend/llm/spend.py` | `Spend`: the money cap. Reserves a call's worst case before it is sent, charges what it cost, compares with OpenRouter's own counter after each round |
-| `backend/costs.py` | Per-call cost (provider `usage.cost`, else tokens × live price) and paid-run estimates |
-| `backend/llm/limits.py` | `TokenBucket`, `UsageTracker` (daily counts in `data/usage/usage.db`; SQLite, because the web app and the CLI may count at the same time) |
-| `backend/llm/mock.py` | Deterministic fake LLM, used by tests and demo mode |
-| `backend/engine/outputs.py` | What a model must return at each step (lenient). Sentences are asked before labels, so a label has to match them. New classes must be added to the re-export list in `schemas.py` |
-| `backend/engine/schemas.py` | Stored state (`Session`, `Point`, `Ledger`, `RoundRecord`, `Proposal`). `Session.idea_verdict`, `plan_verdict` and `proposal_notes` are computed there for the report, UI, CLI and session list |
-| `backend/engine/critique.py` | R0 framing (neutral third person plus ledger), R1 parallel critique, R2 anonymous peer review |
-| `backend/engine/novelty.py` | Lexical dedup, then peer votes, then one LLM judge call, which also grades severity (it picks a `change_kind`, `CHANGE_SEVERITY` maps it to a grade; the critic's grade is hidden; the lower counts; `claimed_severity` keeps the original). Sets `new_medium_plus` per round |
-| `backend/engine/evidence.py` | R3: impossibility challenge by another seat, then the researcher's finding (`prompts.RULINGS`), which `RULING` maps to a verdict: flaw = confirmed (also when fixable), false = refuted, undecided = unresolved, suggestion and missing_detail = suggestion. A flaw must say what fails; on an alternative or opportunity point it is a suggestion. Every flaw then gets the second look. Web search only when enabled; it is paid |
-| `backend/engine/second_look.py` | Another model (the chairman's) sees only the sentence that says what fails, never the objection, the plan or the ruling, and names what it stands on: plan or rule = stays confirmed, `left_out` = missing_detail, `people_or_world` = undecided (unless a page the web search returned shows it). Without a usable answer the ruling stands and `rnd.notes` says so |
-| `backend/engine/synthesis.py` | R4: chairman verdicts, ledger updates and proposal v(n+1) with a diff. `plan_unlockers`: from `late_from_round` on the proposal changes only for confirmed points at the bar or new author input. User facts and evidence rulings cannot be overridden |
-| `backend/engine/scope.py` | Is a revision still the author's idea (always compared with v1 plus the author's input)? If not, it is stored as rejected with a `scope_note`, and the direction becomes the first question to the author |
-| `backend/engine/loop.py` | Round loop, stop rule (`check_exhausted`), step mode, user input |
-| `backend/manager.py` | Background runs (one at a time), preflight budget, usage report, interrupted and resume |
-| `backend/store.py`, `bus.py` | Session JSON in `data/sessions/` (atomic, UUID-validated). Event bus with replay, used for SSE |
-| `backend/report.py` | Markdown exhaustion report |
-| `backend/cli.py` | Headless runner, writes to `reports/` |
-| `backend/engine/audition.py`, `backend/audition.py` | Model audition: each candidate does a seat's task; rule score + anonymous judges; seating with one family per seat. CLI `python -m backend.audition` |
-| `frontend/src` | `App.jsx`, `components/{NewIdea,SessionView,RoundView,Panels,Sidebar,common}.jsx`, `api.js` (EventSource), `live.js` |
-| `.claude/skills/idea-council/SKILL.md` | Claude Code skill: run the CLI, read the report, draft experiments |
+- `backend/council.py`, `config.py`, `openrouter.py`, `storage.py` and the page's `ChatInterface` and `Stage1-3` are Karpathy's originals: unused, kept for reference. The council itself is `backend/engine/`.
+- OpenRouter's models, prices and limits change often. Look at the live API or its docs before relying on one, and write `unverified` if you can't.
 
-These stock files are unused and kept for reference: `backend/config.py`, `openrouter.py`, `council.py`, `storage.py`, and the frontend's `ChatInterface` and `Stage1-3` components.
+## Decisions and their reasons
 
-## Invariants (keep them)
+- **It stays the author's idea.** The council may make it smaller, cheaper or safer. Another product, user or business becomes a question to the author. One run had turned a map for athletes into an inspection service for cities. The verdict on the author's idea comes first, apart from the one on the council's version.
+- **"Confirmed" needs a named failure** of the plan as written that follows from the plan itself or from a rule. Suggestions, missing details and guesses about people don't stop a run from ending and don't change a late plan, because critics never run out of them.
+- **From round 4 on, only what the evidence pass confirmed counts.** Told that only serious points matter, critics call nearly everything serious, so their own grades can't decide when to stop.
+- **A link that a model writes is never shown as checked.** The prompt forbids links, and the models still wrote 149 in three runs.
+- **Every failed, replaced or unanswered call is visible** in the log, the page and the report. It counts toward the money cap at its highest possible price when the real one is unknown.
+- **Judge prompts change by measurement, not by reading well.** One that was tested only on true objections confirmed 24 of 24. The second look cut wrong confirmations from 58 to 7 of 76 on the points it was written for, but only from 70 to 43 of 103 on new ones. Three more tries missed the goal with cheap models: rewording, a checker that must quote the plan, two judges that must agree. A stronger judge is untested.
 
-- Never read, print or log `.env` or API keys. Configs name the env var. `key_present` is the only key info exposed.
-- No silent failures. Every attempt is a `CallRecord`, written to `data/logs/` and to the session's `.calls.jsonl`. Seat failures and substitutions are counted on the session and shown in the UI and the report.
-- Source URLs a model writes itself are always `verified=False`. Only URLs that come back in web-search annotations can be verified.
-- Stop rule (`loop.why_loud`, `check_exhausted`): `quiet_rounds` consecutive quiet rounds, and no high or fatal point left that desk evidence could settle. The bar is `StopRule.severity_for` (`min_severity`, then `late_min_severity` from `late_from_round` on). Early round: quiet = no new point at the bar. Late round: quiet = the evidence pass confirmed none; missing rulings are never quiet; points it never reached do not block but must be named as not checked. Late rounds also narrow the critique, review and synthesis prompts (`prompts.LATE_ROUND`).
-- The council stays on the author's idea. Only the author can switch to another product, user or business. The verdict on the author's idea is always shown first and apart from the one on the council's version.
-- "Confirmed" needs a named failure of the proposal as written that rests on the plan itself or on a rule. Suggestions, missing details and guesses never count for the stop rule or the plan lock.
-- Changing a ruling, grading, scope or second-look prompt: test it with known-false objections and on points it was not written for, with expected answers and pass marks saved first. A prompt tested only on true objections once confirmed 24 of 24. Keep a fresh set and use it once: on the points it was chosen on, the second look cut wrong confirmations from 58 to 7 of 76, on new ones only from 70 to 43 of 103 (three judges; 33 of 37 right ones kept). Already tried without reaching the goal (2026-12-22): rewording the judge prompt, a checker that must quote the plan for every assumption, two judges that must agree.
-- Money: every paid call counts toward the cap, also when it was cut off, unusable, timed out or cancelled. An unknown cost counts at its highest possible price (`cost_estimated`).
-- Peer-review labels come from `engine/labels.py`. They work for any number of points.
-- Paid features (web search, paid models) stay off by default. Ask the user before enabling them.
-- Keep files under 500 lines.
+## Working here
+
+- Ask the author before anything that costs money (name the cap), installs software system-wide, deletes something you did not make, or publishes anywhere but this repo. Show a short plan before a big redesign. Decide the rest yourself and show the result.
+- These checks hold what must always hold. If one stops you, fix the cause; loosening a check needs the author's yes.
+  - `Gateway` sends nothing that costs money without a person's yes, backups and web search included (`tests/test_money_gate.py`).
+  - `tests/test_house_rules.py`: judge prompts are locked to their last measurement, only one file talks to the providers, no file passes 500 lines.
+  - `.githooks`: no key, `.env`, saved run, private email address or empty junk file gets committed, and no history with that address gets pushed.
+  - `.claude/settings.json`: Claude Code can't read `.env`, and it asks before any command with `--allow-paid`, also in auto mode. It only counts in the folder a session starts in, so a copy belongs in the parent folder if you start there.

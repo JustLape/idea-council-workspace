@@ -13,6 +13,7 @@ from fastapi.responses import PlainTextResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from .council_config import config_summary, list_configs, load_config
+from .costs import uses_paid_models
 from .engine.schemas import UserInput
 from .llm.client import HTTPClient
 from .llm.gateway import CallLog, Gateway
@@ -62,6 +63,7 @@ class ContinueSession(BaseModel):
 class ResumeSession(BaseModel):
     extra_rounds: int = Field(2, ge=0, le=10)
     mode: Literal["auto", "step"] | None = None
+    confirm_paid: bool = False
 
 
 def _load(session_id: str):
@@ -133,7 +135,7 @@ async def create_session(req: CreateSession):
         if pf["exceeds_daily"] and not req.confirm_over_budget:
             raise HTTPException(409, {"message": "over_budget", **pf})
     try:
-        s = manager.create(req.idea, req.config, req.mode, req.max_rounds, req.mock)
+        s = manager.create(req.idea, req.config, req.mode, req.max_rounds, req.mock, req.confirm_paid)
         manager.start(s.id)
     except Busy as e:
         raise HTTPException(409, str(e)) from None
@@ -193,9 +195,14 @@ async def continue_session(session_id: str, req: ContinueSession):
 
 @app.post("/api/sessions/{session_id}/resume")
 async def resume_session(session_id: str, req: ResumeSession):
-    _load(session_id)
+    s = _load(session_id)
     try:
-        manager.resume(session_id, req.extra_rounds, req.mode)
+        cfg = load_config(s.config_id)
+        if not s.mock and not req.confirm_paid and uses_paid_models(cfg):
+            cap = cfg.budgets.max_cost_per_session_usd
+            raise HTTPException(409, {"message": "paid_confirm", "cost": {
+                "cap_usd": cap, "left_usd": None if cap is None else max(cap - s.cost_usd, 0.0)}})
+        manager.resume(session_id, req.extra_rounds, req.mode, req.confirm_paid)
     except Busy as e:
         raise HTTPException(409, str(e)) from None
     except ValueError as e:

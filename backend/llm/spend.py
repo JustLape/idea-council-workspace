@@ -1,5 +1,6 @@
-"""One session's money: what its calls cost, what running calls may still cost, and the cap.
+"""One session's money: a person's yes, what its calls cost, what running calls may still cost, and the cap.
 
+- Nothing that costs money is sent unless whoever started the run passed a person's yes on (`allow_paid`).
 - An answer costs what the provider reports (`usage.cost`), else tokens x live price.
 - A call that reached a model but never answered (timeout, lost connection, Stop) is still billed in full:
   OpenRouter lets a non-streaming call run on (docs, checked 2026-12-22). It counts at the most it can cost,
@@ -29,8 +30,10 @@ SETTLE_S = 600.0
 
 class Spend:
     def __init__(self, cfg: CouncilConfig, client: Any, clock: Callable[[], float],
-                 on_event: Callable[[dict], None], spent: float = 0.0, estimated: float = 0.0):
+                 on_event: Callable[[dict], None], spent: float = 0.0, estimated: float = 0.0,
+                 allow_paid: bool = False):
         self.cfg, self.client, self._clock, self._on_event = cfg, client, clock, on_event
+        self.allow_paid = allow_paid
         self.total = spent  # dollars, estimates included
         self.estimated = estimated  # the part of `total` that is the worst case of unanswered calls
         self._before, self._before_estimated = spent, estimated  # from earlier runs of a resumed session
@@ -48,6 +51,15 @@ class Spend:
         return self.cfg.budgets.max_cost_per_session_usd
 
     # ------------------------------------------------------------------ one call
+
+    def permit(self, req: LLMRequest) -> None:
+        """The last door before money is spent. The CLI and the web app ask first; this also holds for a paid
+        backup of a free model, and for a script that forgot to ask."""
+        if self.allow_paid or not getattr(self.client, "costs_money", True):
+            return
+        if req.web_search or not is_free_model(req.model):
+            raise BudgetExceeded("paid", f"{'a web search with ' if req.web_search else ''}{req.model} costs real "
+                                         "money, and nobody has agreed to that for this run")
 
     @staticmethod
     def _chars(req: LLMRequest) -> int:

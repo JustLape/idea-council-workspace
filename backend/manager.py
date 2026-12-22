@@ -209,11 +209,11 @@ class Manager:
     # ------------------------------------------------------------------ sessions
 
     def create(self, idea: str, config_id: str, mode: str = "auto", max_rounds: int | None = None,
-               mock: bool = False) -> Session:
+               mock: bool = False, paid_ok: bool = False) -> Session:
         if config_id not in list_configs():
             raise ValueError(f"unknown config '{config_id}'")
         cfg = load_config(config_id)
-        s = Session(id=str(uuid.uuid4()), config_id=config_id, mode=mode, mock=mock,
+        s = Session(id=str(uuid.uuid4()), config_id=config_id, mode=mode, mock=mock, paid_ok=paid_ok,
                     max_rounds=max_rounds or cfg.budgets.max_rounds, idea_original=idea.strip(),
                     config_snapshot=config_summary(cfg))
         self.store.save(s)
@@ -245,7 +245,8 @@ class Manager:
         log_dir = self.data_dir / "logs-mock" if s.mock else self.log_dir
         gw = Gateway(cfg, client, usage, SessionCallLog(log_dir, self.store, s.id), on_event=emit,
                      session_calls=s.calls_used, session_cost=s.cost_usd,
-                     session_cost_estimated=s.cost_estimated_usd, sleep=self._sleep, clock=self._clock)
+                     session_cost_estimated=s.cost_estimated_usd, sleep=self._sleep, clock=self._clock,
+                     allow_paid=s.paid_ok)
 
         def save() -> None:
             s.updated_at = utcnow()
@@ -295,7 +296,8 @@ class Manager:
         self.start(session_id)
         return s
 
-    def resume(self, session_id: str, extra_rounds: int = 2, mode: str | None = None) -> Session:
+    def resume(self, session_id: str, extra_rounds: int = 2, mode: str | None = None,
+               paid_ok: bool = False) -> Session:
         s = self.store.load(session_id)
         if s is None:
             raise KeyError(session_id)
@@ -303,6 +305,7 @@ class Manager:
             raise Busy("session is already running")
         if s.state == "exhausted" and extra_rounds <= 0:
             raise ValueError("session is exhausted; ask for extra rounds to continue anyway")
+        s.paid_ok = paid_ok  # more rounds are more money: the yes for the first run does not cover them
         s.max_rounds = max(s.max_rounds, len(s.rounds) + max(extra_rounds, 1))
         if mode in ("auto", "step"):
             s.mode = mode  # type: ignore[assignment]

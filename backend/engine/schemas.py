@@ -198,6 +198,7 @@ class Session(BaseModel):
     config_snapshot: dict[str, Any] = Field(default_factory=dict)
     mode: Literal["auto", "step"] = "auto"
     mock: bool = False  # True = fake LLM, no API calls (demo / tests)
+    paid_ok: bool = False  # a person agreed to spend real money on this run, up to its cap
     max_rounds: int = 6
     idea_original: str
     idea_neutral: str = ""

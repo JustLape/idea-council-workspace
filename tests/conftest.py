@@ -31,7 +31,8 @@ class FakeClock:
 
 @pytest.fixture
 def make_ctx(tmp_path):
-    def _make(config: str = "lean", mock: MockLLM | None = None, mode: str = "auto", **budget_over):
+    def _make(config: str = "lean", mock: MockLLM | None = None, mode: str = "auto", allow_paid: bool = False,
+              **budget_over):
         cfg = load_config(config)
         for k, v in budget_over.items():
             setattr(cfg.budgets, k, v)
@@ -39,7 +40,7 @@ def make_ctx(tmp_path):
         events: list[dict] = []
         clock = FakeClock()
         gw = Gateway(cfg, mock, UsageTracker(tmp_path / "usage"), CallLog(tmp_path / "logs"),
-                     on_event=events.append, sleep=clock.sleep, clock=clock)
+                     on_event=events.append, sleep=clock.sleep, clock=clock, allow_paid=allow_paid)
         s = Session(id=str(uuid.uuid4()), config_id=config, mode=mode,
                     idea_original="I want to build a mobile app that finds outdoor pull-up bars on a map, "
                                   "with user-submitted photos and ratings.")

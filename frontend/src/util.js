@@ -24,13 +24,14 @@ export function rulingLabel(judgment) {
   return judgment.finding === 'missing_detail' ? 'missing detail' : judgment.verdict;
 }
 
+export const usd = (x, digits = 2) => '$' + Number(x ?? 0).toFixed(digits);
+
 /** Money spent, in words that say how sure the figure is (same wording as the report). */
 export function spentText(session) {
-  const usd = (x) => '$' + x.toFixed(4);
   const unsure = session.cost_estimated_usd || 0;
   return unsure > 0
-    ? `${usd(session.cost_usd)} spent at most (${usd(unsure)} of it is the highest price of calls that never answered)`
-    : `${usd(session.cost_usd)} spent`;
+    ? `${usd(session.cost_usd, 4)} spent at most (${usd(unsure, 4)} of it is the highest price of calls that never answered)`
+    : `${usd(session.cost_usd, 4)} spent`;
 }
 
 export function shortModel(model) {

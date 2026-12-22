@@ -1,12 +1,10 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api';
 import { Badge } from './common';
-import { shortModel } from '../util';
+import { shortModel, usd } from '../util';
 
 const SAMPLE =
   'A mobile app that finds outdoor pull-up bars on a map, with user-submitted photos and ratings.';
-
-const usd = (x) => '$' + Number(x ?? 0).toFixed(2);
 
 function CostLine({ cost }) {
   if (!cost) return null;

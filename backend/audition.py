@@ -266,7 +266,7 @@ async def run(args: argparse.Namespace) -> int:
     gw = Gateway(cfg, client, usage, CallLog(data / ("logs-mock" if args.mock else "logs")),
                  on_event=lambda ev: _out(f"  ... {ev['type']}: " + (f"all busy, waiting {ev.get('seconds', 0):.0f}s"
                                           if ev["type"] == "waiting" else str(ev.get("model") or ev.get("reason") or "")))
-                 if ev.get("type") in ("waiting", "skip") else None)
+                 if ev.get("type") in ("waiting", "skip") else None, allow_paid=args.allow_paid)
     base = framed_copy(source) if source else Session(id=str(uuid.uuid4()), config_id=args.config, idea_original=idea)
     ctx = Ctx(session=base, cfg=cfg, gw=gw, emit=lambda ev: None, save=lambda: None)
     results: dict[str, list[Entry]] = {}

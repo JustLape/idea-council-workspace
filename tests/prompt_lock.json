@@ -1,0 +1,18 @@
+{
+  "grading": {
+    "hash": "9b44af57aa87eb60",
+    "measured": "2026-12-22, MiniMax M3, 36 hand-labelled points of 3 real rounds: 30 graded right (24 with the wording before), 1 serious point graded too low (3 before). Not a fresh set: the wording was changed after a first test on the same points."
+  },
+  "ruling": {
+    "hash": "2b49d633fe65b200",
+    "measured": "2026-12-22, MiniMax M3, 53 fresh points, without the second look: confirms 12 of 14 real flaws, but also 27 of 35 points that are not flaws."
+  },
+  "second_look": {
+    "hash": "006da5c18ecd8fcd",
+    "measured": "2026-12-22, 53 fresh points, three judges together: wrong confirmations fall from 70 to 43 of 103, and 33 of 37 right ones stay. With MiniMax M3 17 of 35 are still wrong; the goal was at most 4."
+  },
+  "scope": {
+    "hash": "f8182c3b4708f91e",
+    "measured": "2026-12-22, MiniMax M3: catches 4 of 4 plans that had become another idea, drops 0 of 6 that had not."
+  }
+}

@@ -1,0 +1,38 @@
+#!/bin/sh
+# Stops a commit that would publish something private, or junk: this repo is public.
+# Turn on once per clone: git config core.hooksPath .githooks
+stop() {
+  echo "commit stopped: $1" >&2
+  exit 1
+}
+broke="the check itself failed, so nothing was committed"
+
+found=$(git diff --cached --name-only --diff-filter=d -- ':(glob)**/.env' ':(glob)**/.env.*' data reports \
+  ':(exclude,glob)**/.env.example') || stop "$broke"
+[ -z "$found" ] || stop "private files: $found"
+
+search() { # git grep: 0 = found, 1 = nothing found, more = it broke
+  found=$(git grep --cached -l "$@")
+  [ $? -le 1 ] || stop "$broke"
+}
+search -E -e 'sk-(or|ant|proj)-[A-Za-z0-9_-]{16,}|sk-[A-Za-z0-9]{32,}|AIza[A-Za-z0-9_-]{30,}|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|freellmapi-[A-Za-z0-9_-]{16,}'
+[ -z "$found" ] || stop "this looks like an API key, in: $found"
+
+# The global git address is the private one here; commits use GitHub's noreply address instead.
+private=$(git config --global user.email | tr '[:upper:]' '[:lower:]')
+case "$private" in *@users.noreply.github.com) private= ;; esac
+if [ -n "$private" ]; then
+  search -iF -e "$private"
+  [ -z "$found" ] || stop "your private email address is in: $found"
+  for who in GIT_AUTHOR_IDENT GIT_COMMITTER_IDENT; do
+    case "$(git var "$who" | tr '[:upper:]' '[:lower:]')" in
+      '') stop "$broke" ;;
+      *"<$private>"*) stop "it would carry your private email address. Give this repo its own: git config user.email <your GitHub noreply address>" ;;
+    esac
+  done
+fi
+
+found=$(git diff --cached --numstat --diff-filter=A -- . ':(exclude,glob)**/__init__.py' ':(exclude,glob)**/.gitkeep' |
+  while read -r plus minus name; do [ "$plus$minus" = 00 ] && echo "$name"; done)
+[ -z "$found" ] || stop "empty files, usually junk made by a broken tool: $found"
+exit 0
