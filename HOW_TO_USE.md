@@ -29,7 +29,7 @@ The answers are fake, but you see what everything looks like. Nothing can break.
 
    | Council | Cost | When |
    |---|---|---|
-   | **Full council** | free | To try things out. It is slow, because free AIs are often busy. Then two AIs play several roles, and the opinions are less independent |
+   | **Full council** | free | To try things out. It is slow, because free AIs are often busy: on one evening the first round took more than half an hour. Then two AIs play several roles, and the opinions are less independent |
    | **Lean council** | free | Smaller: four AIs and fewer calls |
    | **Audited council** | real money: $0.69 to $0.93 a run so far, never more than $1 | Ideas that matter to you. Better AIs, takes 30 to 45 minutes |
 
@@ -75,7 +75,9 @@ Click the **Overview** tab. At the top is the verdict on your own idea, then the
 | **suggestion** | An idea, not a mistake |
 | **refuted** | The criticism was wrong |
 
-Don't believe "confirmed" blindly. When we checked six of them by hand, only two were right. Read the reason and decide yourself.
+Don't believe "confirmed" blindly. When we checked eleven of them by hand, only four were right. Read the reason and decide yourself.
+
+Look up every law, tax rule and price before you act on it. In one run the council "confirmed" a tax rule that was wrong and built its final plan on it.
 
 **Export Markdown** saves the whole report as a file.
 
