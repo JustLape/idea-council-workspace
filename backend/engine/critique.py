@@ -30,6 +30,7 @@ def lost_numbers(original: str, kept: str) -> list[str]:
     """Numbers of the author's text that its summary dropped. List markers and single digits do not count."""
     def digits(n: str) -> str:
         return re.sub(r"\D", "", n)
+    kept = re.sub(r"(?i)(\d[\d.,]*)\s?(?:k|thousand)\b", lambda m: digits(m[1]) + "000", kept)  # "100k" is 100,000
     have = {digits(n) for n in re.findall(r"\d[\d.,]*", kept)}
     wrote = re.findall(r"\d[\d.,]*\d", re.sub(r"(?m)^\s*\d+[.)]\s", "", original))
     return [n for n in dict.fromkeys(wrote) if not any(digits(n) in h for h in have)]

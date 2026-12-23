@@ -100,6 +100,8 @@ async def test_a_number_that_the_framing_drops_is_reported(make_ctx):
     ("10. Buy a batch\n11) Sell it", "Buy a batch and sell it", []),   # list markers
     ("about 5 hours a week", "about five hours a week", []),           # single digits are often spelled out
     ("costs 39 a month and 0.99 an item, 39 again", "costs money", ["39", "0.99"]),
+    ("under EUR 100,000 a year, 165,000 sellers", "under EUR 100k a year, 165 thousand sellers", []),
+    ("weighs 400,000 g", "weighs 400 kg", ["400,000"]),
 ])
 def test_lost_numbers(original, kept, lost):
     assert lost_numbers(original, kept) == lost
