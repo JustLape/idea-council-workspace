@@ -3,6 +3,8 @@
 Idea Council puts an idea in front of a team of AI models from different families. Over several rounds they critique
 it, stress-test it and improve it.
 
+**New here? Read the [simple guide](HOW_TO_USE.md) first.** This file has the details.
+
 - Every point must show its evidence. A point without a checked source is labelled `reasoned` (argument or arithmetic only) or `unverified`.
 - The council stops only when it can show it has run out of new, useful points, or when a budget you set runs out.
 - It runs on free models by default.
@@ -22,12 +24,12 @@ macOS/Linux: `./start.sh`. Everything listens on 127.0.0.1 only.
 
 | Step | Who | What |
 |---|---|---|
-| R0 (once) | Chairman | Rewrites your idea in the neutral third person, so models don't flatter "you". Builds the **Idea Ledger**: claims C1…, assumptions A1… |
+| R0 (once) | Chairman | Rewrites your idea in the neutral third person, so models don't flatter "you". Builds the **Idea Ledger**: claims C1…, assumptions A1…, the facts you state F1…. Picks out the questions you want answered. The critics see only this version, so the app warns you if a number from your text is missing in it |
 | R1 critique | Every seat, in parallel | 2–5 points each. Each point has a type, claim, reasoning, severity, confidence, targets, evidence and the cheapest test. Each seat has its own role (Skeptic, Target user, Engineer, …) |
 | R2 peer review | Every seat | Sees the points under anonymous, shuffled labels (`X01…`; works for any count). Ranks them by specificity × severity × checkability, marks duplicates and weak evidence, and adds at most 2 new points |
 | Novelty | Code + Researcher | Removes rephrasings of earlier points: first by word overlap, then by peer duplicate votes, then by one judge call. The same call grades each point without seeing the critic's own severity: it names what changes if the point is true (the idea, verdict, goal, target user, core plan, one part, a detail), and the code turns that into a severity; the **lower** of the two counts |
 | R3 evidence | Another seat + Researcher + Chairman | For high, fatal and "impossible" claims (risks first), a different seat argues the strongest case that the claim is wrong. The researcher then writes what concretely fails if the proposal is built as written, what shows it, and what kind of finding it is. The code turns that into the ruling: a flaw is **confirmed**, a wrong objection is **refuted**, an outside fact nobody can show is **unresolved**, and another way or a missing detail is a **suggestion**. Then a second look: the chairman's model sees nothing but the sentence that says what fails, and names what it rests on. Only the plan's own words and numbers, or a rule such as a law or a licence, keep it confirmed. A guess about people or the world becomes **unresolved**, and something the plan merely leaves out becomes a **suggestion** |
-| R4 chairman | Chairman | Gives a **kill / pivot / pursue** verdict on the current proposal and, from v2 on, a separate one on **your own idea**. Also the top risks (confirmed first), the strongest case, the refuted objections, ledger updates, revised proposal v(n+1) with a diff, and at most 5 questions for you |
+| R4 chairman | Chairman | Gives a **kill / pivot / pursue** verdict on the current proposal and, from v2 on, a separate one on **your own idea**. Answers each of your questions. Also the top risks (confirmed first), the strongest case, the refuted objections, ledger updates, revised proposal v(n+1) with a diff, and at most 5 questions for you |
 | Scope check | Researcher | Compares each revision with your own idea (v1) and what you added since. Smaller, simpler or cheaper is fine. If it serves other users or became another product, it is **not adopted**: the plan stays as it was, and the other direction becomes a question to you |
 
 The next round critiques the revised proposal, with your own idea, the full ledger and earlier points in view. They are trimmed when large; high and fatal points are always kept.

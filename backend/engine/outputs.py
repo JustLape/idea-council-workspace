@@ -45,11 +45,15 @@ def _to_list(v: Any) -> list:
     return list(v) if isinstance(v, (list, tuple)) else [v]
 
 
-def _to_sentences(v: Any) -> list[str]:
+def _to_texts(v: Any) -> list[str]:
     """A list of sentences: a lone string is one sentence (not split at commas), an object is joined."""
     items = [] if v is None else [v] if isinstance(v, (str, dict)) else list(v)
     texts = [" - ".join(str(y).strip() for y in x.values() if y) if isinstance(x, dict) else str(x).strip() for x in items]
-    return [t for t in texts if t and not re.match(r"(none|n/?a|no other)\b", t, re.I)]
+    return [t for t in texts if not re.fullmatch(r"\W*(none|n/?a|nothing)?\W*", t, re.I)]
+
+
+def _to_sentences(v: Any) -> list[str]:
+    return [t for t in _to_texts(v) if not re.match(r"(none|n/?a|no other)\b", t, re.I)]
 
 
 def _to_confidence(v: Any) -> float:
@@ -94,8 +98,11 @@ class FramingOut(BaseModel):
     target_user: str
     claims: list[str] = Field(default_factory=list)
     assumptions: list[str] = Field(default_factory=list)
+    facts: list[str] = Field(default_factory=list)  # what the author states as known; critics may not argue it away
+    questions: list[str] = Field(default_factory=list)  # what the author wants decided
 
     _lists = field_validator("claims", "assumptions", mode="before")(lambda cls, v: _to_list(v))
+    _own = field_validator("facts", "questions", mode="before")(lambda cls, v: _to_texts(v))
 
 
 class PointDraft(BaseModel):
@@ -302,6 +309,23 @@ class LedgerUpdate(BaseModel):
 Verdict = Literal["kill", "pivot", "pursue"]
 
 
+class Answer(BaseModel):
+    id: str  # Q1, Q2 ... in the order the author asked
+    answer: str
+
+
+def _to_answers(v: Any) -> list[dict]:
+    """Models also send {"Q1": "..."}, or plain texts in the author's order."""
+    items = [{"id": k, "answer": a} for k, a in v.items()] if isinstance(v, dict) else v if isinstance(v, list) else []
+    out = []
+    for n, x in enumerate(items, 1):
+        x = x if isinstance(x, dict) else {"answer": x}
+        number = re.search(r"\d+", str(x.get("id") or n))
+        if number and x.get("answer"):
+            out.append({"id": f"Q{number[0]}", "answer": str(x["answer"]).strip()})
+    return out
+
+
 class SynthesisOut(BaseModel):
     verdict: Verdict  # on the proposal this round critiqued
     confidence: float = 0.5
@@ -319,6 +343,7 @@ class SynthesisOut(BaseModel):
     change_summary: list[str] = Field(default_factory=list)
     other_directions: list[str] = Field(default_factory=list)  # a different product, user or business
     questions_for_user: list[str] = Field(default_factory=list)
+    answers: list[Answer] = Field(default_factory=list)  # to the author's own questions
 
     @field_validator("verdict", "idea_verdict", mode="before")
     @classmethod
@@ -330,6 +355,7 @@ class SynthesisOut(BaseModel):
 
     _c = field_validator("confidence", "idea_confidence", mode="before")(lambda cls, v: _to_confidence(v))
     _d = field_validator("other_directions", mode="before")(lambda cls, v: _to_sentences(v)[:3])
+    _a = field_validator("answers", mode="before")(lambda cls, v: _to_answers(v))
     _l = field_validator("new_assumptions", "change_summary", mode="before")(lambda cls, v: _to_list(v))
 
     @field_validator("questions_for_user", mode="before")

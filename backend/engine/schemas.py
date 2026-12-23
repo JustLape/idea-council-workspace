@@ -165,6 +165,12 @@ class Direction(BaseModel):
     text: str
 
 
+class AnsweredQuestion(BaseModel):
+    question: str
+    answer: str = ""  # empty: the chairman has not answered it
+    round: int = 0
+
+
 class VerdictOn(BaseModel):
     """A chairman's verdict together with the proposal version it is about."""
 
@@ -205,6 +211,7 @@ class Session(BaseModel):
     idea_original: str
     idea_neutral: str = ""
     ledger: Ledger = Field(default_factory=Ledger)
+    author_questions: list[str] = Field(default_factory=list)  # what the author wants decided (Q1, Q2 ...)
     points: dict[str, Point] = Field(default_factory=dict)
     rounds: list[RoundRecord] = Field(default_factory=list)
     proposals: list[Proposal] = Field(default_factory=list)
@@ -221,6 +228,18 @@ class Session(BaseModel):
     failures: int = 0
     substitutions: int = 0
     warnings: list[str] = Field(default_factory=list)
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def answers(self) -> list[AnsweredQuestion]:
+        """The author's questions, each with the chairman's latest answer."""
+        out = []
+        for n, question in enumerate(self.author_questions, 1):
+            found = ((r.number, a.answer) for r in reversed(self.rounds) if r.synthesis
+                     for a in r.synthesis.answers if a.id == f"Q{n}")
+            round_no, answer = next(found, (0, ""))
+            out.append(AnsweredQuestion(question=question, answer=answer, round=round_no))
+        return out
 
     @computed_field  # type: ignore[prop-decorator]
     @property

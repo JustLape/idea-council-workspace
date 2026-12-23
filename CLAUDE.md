@@ -18,6 +18,7 @@ AI models from different families criticise an idea over several rounds, and a c
 ## Decisions and their reasons
 
 - **It stays the author's idea.** The council may make it smaller, cheaper or safer. Another product, user or business becomes a question to the author. One run had turned a map for athletes into an inspection service for cities. The verdict on the author's idea comes first, apart from the one on the council's version.
+- **What the author states as known, and what they ask, reaches everybody.** The critics see only the chairman's summary. It once turned checked prices into claims to attack and dropped all five questions. So facts go into the ledger, every question gets an answer, and the app warns when the summary loses a number.
 - **"Confirmed" needs a named failure** of the plan as written that follows from the plan itself or from a rule. Suggestions, missing details and guesses about people don't stop a run from ending and don't change a late plan, because critics never run out of them.
 - **From round 4 on, only what the evidence pass confirmed counts.** Told that only serious points matter, critics call nearly everything serious, so their own grades can't decide when to stop. Once something is confirmed, the chairman also changes other things: 5 of 11 late changes in the fourth paid run.
 - **The app writes under each verdict which of its points were confirmed, and for which version.** The chairman is told to call only confirmed points confirmed, and in three of four paid runs it did so with others.

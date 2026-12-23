@@ -95,7 +95,7 @@ async def run_synthesis(c: Ctx, rnd: RoundRecord) -> bool:
     rnd.plan_lock = plan_unlockers(c, rnd)
     res = await c.gw.call(
         c.cfg.chairman, prompts.synthesis(s, rnd.number, points_txt, evidence_txt, rnd.plan_lock), SynthesisOut,
-        c.call_ctx(rnd.number, "synthesis", "chairman"), example=prompts.SYNTHESIS_EXAMPLE,
+        c.call_ctx(rnd.number, "synthesis", "chairman"), example=prompts.synthesis_example(s),
     )
     c.seat_event(rnd.number, "synthesis", "chairman", "done" if res.ok else "failed", res)
     rnd.synthesis_call = res.summary()

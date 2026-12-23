@@ -114,7 +114,10 @@ class MockLLM:
 
     def _answer(self, stage: str, seat: str, rnd: int, text: str, req: LLMRequest) -> dict:
         if stage == "framing":
-            return {"title": "Outdoor pull-up bar map", "neutral_idea":
+            idea = text.partition("\nIDEA\n")[2].partition("\n\nReturn JSON")[0]
+            own = [t.strip() for t in re.findall(r"[^.?!\n]+(?:[.](?=\d)[^.?!\n]+)*[.?!]?", idea) if t.strip()]
+            return {"facts": [t for t in own if re.search(r"\d", t) and not t.endswith("?")],
+                    "questions": [t for t in own if t.endswith("?")], "title": "Outdoor pull-up bar map", "neutral_idea":
                     "A student proposes a mobile app that shows outdoor pull-up bars on a map, with user-submitted photos and ratings.",
                     "goal": "Help people find places to train outdoors", "target_user": "Calisthenics athletes",
                     "claims": ["People struggle to find pull-up bars", "Photos and ratings help choose a bar"],
@@ -185,6 +188,8 @@ class MockLLM:
                     "revised_proposal": f"A student proposes a pull-up bar map seeded from open data for one city (revision {v + 1}). "
                                         "Users flag missing bars. Photos are moderated.",
                     "change_summary": ["Seed from open data", "Start with one city"],
+                    "answers": [{"id": q, "answer": "Demo answer: try it in one city first and count the visitors."}
+                                for q in re.findall(r"^- (Q\d+): ", text, re.M)],
                     "questions_for_user": ["Which city do you live in?"]}
         if stage == "scope":
             kind = self.drift.get(rnd, "same_idea")

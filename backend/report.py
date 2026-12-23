@@ -125,6 +125,11 @@ def render_report(s: Session, calls: Iterable[dict[str, Any]] = ()) -> str:
     if s.plan_verdict:
         out += _verdict(f"Verdict on the council's version (v{s.plan_verdict.version})", s.plan_verdict)
 
+    if s.answers:
+        out += ["## Your questions, answered by the chairman", ""]
+        out += [f"{n}. **{a.question}** " + (f"{a.answer} (round {a.round})" if a.answer else "*No answer.*")
+                for n, a in enumerate(s.answers, 1)] + [""]
+
     out += ["## Final proposal" + (f" (v{final.version})" if final else ""), ""] + [f"> {n}\n" for n in s.proposal_notes]
     out += [final.text if final else s.idea_neutral, ""]
     if first and final and final.version != first.version:

@@ -149,6 +149,20 @@ export default function SessionView({ sessionId, onChanged }) {
               <div>
                 <VerdictBlock title="Verdict on your idea" v={s.idea_verdict} />
                 <VerdictBlock title={`Verdict on the council's version (v${s.plan_verdict?.version})`} v={s.plan_verdict} />
+                {s.answers.length > 0 && (
+                  <>
+                    <h4>Your questions, answered by the chairman</h4>
+                    <ol>
+                      {s.answers.map((a) => (
+                        <li key={a.question}>
+                          <b>{a.question}</b>
+                          <br />
+                          {a.answer || <span className="muted">{running ? 'No answer yet.' : 'No answer.'}</span>}
+                        </li>
+                      ))}
+                    </ol>
+                  </>
+                )}
                 <h4>Current proposal (v{current?.version ?? 1})</h4>
                 {s.proposal_notes.map((n) => <div key={n} className="warn small">{n}</div>)}
                 <p className="proposal-text">{current?.text || s.idea_neutral || 'Framing...'}</p>

@@ -304,6 +304,7 @@ def framed_copy(s: Session) -> Session:
     """The framed idea only (no points), so every seat audition sees a clean round-1 context."""
     return Session(id=s.id, config_id=s.config_id, title=s.title, idea_original=s.idea_original,
                    idea_neutral=s.idea_neutral, ledger=s.ledger.model_copy(deep=True),
+                   author_questions=list(s.author_questions),
                    proposals=[p.model_copy() for p in s.proposals[:1]])
 
 

@@ -73,11 +73,13 @@ UNCHANGED = "UNCHANGED"  # what the chairman returns instead of a proposal when 
 
 FRAMING_EXAMPLE = """{
   "title": "3-6 word title",
-  "neutral_idea": "A student proposes ... (third person, neutral, complete)",
+  "neutral_idea": "The author proposes ... (third person, neutral, complete)",
   "goal": "the underlying goal",
   "target_user": "who it is for",
   "claims": ["what the proposal asserts will be true"],
-  "assumptions": ["what must be true for it to work but is not yet shown"]
+  "assumptions": ["what must be true for it to work but is not yet shown"],
+  "facts": ["what the author states as known or checked, with its numbers ([] if nothing)"],
+  "questions": ["what the author asks the council to decide ([] if nothing)"]
 }"""
 
 CRITIQUE_EXAMPLE = "{\n  \"points\": [\n    " + POINT_SHAPE + "\n  ]\n}"
@@ -162,6 +164,12 @@ SYNTHESIS_EXAMPLE = """{
   "other_directions": ["a different product, user or business: what, for whom, why it may be better (max 3, [] if none)"],
   "questions_for_user": ["only questions the council cannot answer itself (max 5)"]
 }"""
+
+
+def synthesis_example(s: Session) -> str:
+    """Asks for answers only if the author asked something."""
+    return (SYNTHESIS_EXAMPLE.removesuffix("\n}") + ',\n  "answers": [{"id": "Q1", "answer": "the direct answer"}]\n}'
+            if s.author_questions else SYNTHESIS_EXAMPLE)
 
 
 SCOPE_EXAMPLE = """{
@@ -252,6 +260,12 @@ def context(s: Session, round_no: int) -> str:
     return "\n\n".join(p for p in parts if p)
 
 
+def questions_block(s: Session) -> str:
+    """The author's questions, for those who help to answer them. Judges of single points do not need them."""
+    return "".join(["\n\nTHE AUTHOR'S QUESTIONS TO THE COUNCIL (points that help to answer them are worth most)"]
+                   + [f"\n- Q{n}: {q}" for n, q in enumerate(s.author_questions, 1)]) if s.author_questions else ""
+
+
 # ------------------------------------------------------------------ stages
 
 
@@ -259,11 +273,17 @@ def framing(idea: str) -> list[dict]:
     return [
         sys_msg("You prepare ideas for an independent review panel. You are precise and neutral."),
         user_msg(
-            "Rewrite the idea below in the neutral third person (\"A student proposes ...\"), "
+            "Rewrite the idea below in the neutral third person (\"The author proposes ...\"), "
             "keeping every concrete detail but removing first-person language, enthusiasm and "
             "hints about who wrote it. Then extract the Idea Ledger: the underlying goal, the "
             "target user, the key claims the idea makes, and the key assumptions it depends on "
-            "(3-8 of each, one sentence each).\n\n"
+            "(3-8 of each, one sentence each).\n"
+            "The panel never sees the text below, only what you return. So return two more lists:\n"
+            "- facts: everything the author states as known, checked or already true: prices, fees, rules, numbers, test "
+            "results, what others offer. One sentence each, as close to the author's words as possible, with every number, "
+            "date and source. Leave none out and add none; join related ones if there are more than 25. Hopes, plans and "
+            "forecasts are claims. What the author calls unchecked or assumed is an assumption.\n"
+            "- questions: everything the author asks the panel to decide, complete, one entry each, in the author's order.\n\n"
             f"IDEA\n{idea}\n\nReturn JSON shaped like:\n{FRAMING_EXAMPLE}"
         ),
     ]
@@ -282,7 +302,7 @@ def critique(s: Session, round_no: int, role_prompt: str, late: bool = False) ->
     return [
         sys_msg(role_prompt),
         user_msg(
-            f"{context(s, round_no)}\n\nTASK\nCritique the current proposal from your role. "
+            f"{context(s, round_no)}{questions_block(s)}\n\nTASK\nCritique the current proposal from your role. "
             f"{later}Give 2-5 points. Each point's targets list the ledger IDs it attacks or supports. "
             "If you think the author should build something else, or for someone else, say so in one point of "
             "type alternative.\n\n"
@@ -392,6 +412,9 @@ def synthesis(s: Session, round_no: int, points_txt: str, evidence_txt: str,
         lock = ("\nPLAN LOCK: this is a late round and no high or fatal point was confirmed, so the plan stays "
                 f"as it is. Set revised_proposal to exactly \"{UNCHANGED}\", and change_summary and "
                 "new_assumptions to []. Report open objections in top_risks instead.")
+    answer = ("8. answers: answer every question of the author by its ID, directly and in plain words, in 1-5 sentences "
+              "each, with numbers where the question asks for them. Build on USER FACTs, confirmed points and arithmetic, "
+              "and say which part is still a guess.\n" if s.author_questions else "")
     cur = s.current_proposal()
     verdicts = "1. Give a verdict (kill / pivot / pursue) with confidence"
     if cur is not None and cur.version != 1:
@@ -409,7 +432,8 @@ def synthesis(s: Session, round_no: int, points_txt: str, evidence_txt: str,
             "confirmed evidence above opinion, and you improve the idea instead of only judging it."
         ),
         user_msg(
-            f"{context(s, round_no)}\n\nTHIS ROUND'S NEW POINTS (with peer scores, 0-1, higher is better)\n"
+            f"{context(s, round_no)}{questions_block(s)}\n\n"
+            "THIS ROUND'S NEW POINTS (with peer scores, 0-1, higher is better)\n"
             f"{points_txt}\n\nEVIDENCE PASS\n{evidence_txt}\n\nTASK\n"
             f"{verdicts}. {VERDICTS}.\n"
             "2. List the top risks, confirmed ones first, each with its evidence and point ID.\n"
@@ -426,8 +450,8 @@ def synthesis(s: Session, round_no: int, points_txt: str, evidence_txt: str,
             "UNRESOLVED or open ones are guesses until somebody checks them: never call them confirmed and do not rebuild "
             "the plan around them. If much depends on one, let the plan check that fact early and cheaply. "
             f"\n{SCOPE_RULE}{again}{lock}\n"
-            "7. Ask the author at most 5 questions that only they can answer.\n\n"
-            f"Return JSON shaped like:\n{SYNTHESIS_EXAMPLE}"
+            f"7. Ask the author at most 5 questions that only they can answer.\n{answer}\n"
+            f"Return JSON shaped like:\n{synthesis_example(s)}"
         ),
     ]
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import random
+import re
 from collections import Counter, defaultdict
 
 from . import prompts
@@ -25,6 +26,15 @@ def _sanitize(draft: PointDraft) -> dict:
 # ------------------------------------------------------------------ R0
 
 
+def lost_numbers(original: str, kept: str) -> list[str]:
+    """Numbers of the author's text that its summary dropped. List markers and single digits do not count."""
+    def digits(n: str) -> str:
+        return re.sub(r"\D", "", n)
+    have = {digits(n) for n in re.findall(r"\d[\d.,]*", kept)}
+    wrote = re.findall(r"\d[\d.,]*\d", re.sub(r"(?m)^\s*\d+[.)]\s", "", original))
+    return [n for n in dict.fromkeys(wrote) if not any(digits(n) in h for h in have)]
+
+
 async def run_framing(c: Ctx) -> None:
     s = c.session
     c.stage_event(0, "framing", "start")
@@ -45,6 +55,14 @@ async def run_framing(c: Ctx) -> None:
         s.ledger.items.append(LedgerItem(id=s.ledger.next_id("C"), kind="claim", text=text))
     for text in f.assumptions:
         s.ledger.items.append(LedgerItem(id=s.ledger.next_id("A"), kind="assumption", text=text))
+    for text in f.facts:
+        s.ledger.items.append(LedgerItem(id=s.ledger.next_id("F"), kind="user_fact", text=text, status="validated"))
+    s.author_questions = f.questions
+    lost = lost_numbers(s.idea_original, " ".join([f.neutral_idea, f.goal, f.target_user, *f.claims, *f.assumptions,
+                                                   *f.facts, *f.questions]))
+    if lost:
+        s.warnings.append(f"The council's summary leaves out these numbers from your text: {', '.join(lost)}. The critics "
+                          "do not see them. If they matter, use Step mode and enter them under 'Facts to add'.")
     s.proposals.append(Proposal(version=1, text=s.idea_neutral, round_created=0))
     c.stage_event(0, "framing", "done")
     c.save()
