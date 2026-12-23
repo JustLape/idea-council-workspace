@@ -29,7 +29,7 @@ The answers are fake, but you see what everything looks like. Nothing can break.
 
    | Council | Cost | When |
    |---|---|---|
-   | **Full council** | free | The normal choice. Free AIs are often busy, so it can be slow |
+   | **Full council** | free | To try things out. It is slow, because free AIs are often busy. Then two AIs play several roles, and the opinions are less independent |
    | **Lean council** | free | Smaller: four AIs and fewer calls |
    | **Audited council** | real money: $0.69 to $0.93 a run so far, never more than $1 | Ideas that matter to you. Better AIs, takes 30 to 45 minutes |
 

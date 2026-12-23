@@ -272,7 +272,7 @@ _FAMILY_PATTERNS: list[tuple[str, str]] = [
     (r"llama|meta-llama/|meta/", "meta"),
     (r"qwen|qwq|alibaba/", "qwen"),
     (r"intellect|prime-intellect/", "prime-intellect"),
-    (r"deepseek", "deepseek"),
+    (r"deepseek|particle-ai/", "deepseek"),  # Particle-1 is DeepSeek V4.1 Flash with more training (OpenRouter)
     (r"mistral|mixtral|codestral|magistral|devstral|ministral|pixtral", "mistral"),
     (r"gpt-oss|openai/|(^|/)gpt-|(^|/)o[134]-", "openai"),
     (r"claude|anthropic/", "anthropic"),

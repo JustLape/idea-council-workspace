@@ -104,7 +104,7 @@ It also stops on:
 - A **seat** has `id`, `model`, `provider`, `role_prompt`, `temperature`, `enabled`, and a `backup_model`.
 - The **chairman** should be the strongest model you have. The **researcher** should be careful and low-temperature.
 - **Diversity.** Different model families are trained on different data and make different mistakes, so the council's points are less correlated and the anonymous peer review is fairer. Every seat in every config is from a different family; the UI and the config loader warn if two seats share one.
-  - OpenRouter's free list has exactly 5 usable families (checked 2026-12-21): Z.ai GLM, Google Gemma, NVIDIA Nemotron, Prime Intellect (built on a DeepSeek base) and Recursive. So the full council has 5 seats, and the Competitor scout and Alternatives roles are folded into Business and Steelman.
+  - OpenRouter's free list has 5 usable families (checked 2026-12-23): Z.ai GLM, Google Gemma, NVIDIA Nemotron, Prime Intellect and Particle-1 (the last two are built on DeepSeek models). So the full council has 5 seats, and the Competitor scout and Alternatives roles are folded into Business and Steelman.
   - `mixed` turns those two roles back on with Meta Llama and Mistral via FreeLLMAPI: 7 seats, 7 families.
   - The chairman and researcher share a family with one seat. They judge and summarise rather than add independent points.
   - Each seat's backup is a named strong model, not OpenRouter's random free router. When a backup answers, it is shown as a substitution.
@@ -179,7 +179,7 @@ The Claude Code skill `.claude/skills/idea-council/SKILL.md` does the rest of th
 - **Rate limits.** A concurrency cap (`max_parallel`) plus a token bucket per provider (`rpm_limit`, default 20).
 - **Fallback chains.** Each seat has a model, a `backup_model` and a `fallbacks` list, all from named families. When a model fails, the next one in the chain answers, and that is shown as a substitution.
 - **Retries.** Exponential backoff with jitter on 429/5xx, honouring `Retry-After`; one retry on the same model, then the next model.
-  - **Timeouts** (`call_timeout_s`, 180s) are billed, so a timed-out model is not retried: the next model answers. A model that times out twice is skipped for 10 minutes. A role can set its own `timeout_s`; the chairman gets 300s, because it writes the whole revised proposal.
+  - **Timeouts** (`call_timeout_s`, 300s for the free councils and 180s for the paid ones) are billed, so a timed-out model is not retried: the next model answers. A model that times out twice is skipped for 10 minutes, after a third time for 20, and so on. A role can set its own `timeout_s`; the chairman always gets 300s, because it writes the whole revised proposal.
   - **"Busy upstream" / "degraded"** refusals on free models are not billed by OpenRouter and are not counted here. The model is skipped for 2 or 15 minutes. If every model in a chain refuses, the gateway waits 20s, then 60s (`upstream_patience_s`) and tries the chain again.
   - **Empty or truncated answers** (the model spent its output budget on reasoning) are retried once with reasoning effort `low`, otherwise the next model answers. `max_tokens` is 16000 and reasoning effort `medium` by default.
 - **Daily count sync.** Before a run the local daily counter is reset to OpenRouter's own count, so refusals OpenRouter did not bill never eat your allowance.
@@ -219,7 +219,7 @@ Frontend checks: `cd frontend; npx eslint src; npm run build`.
 - **One model decides the rest.** "Refuted", "suggestion" and the scope check are the judgment of the Researcher alone.
 - **"Confirmed" is about one version.** The report names the version a point was judged on. A later version may already answer it.
 - **Mixed free-model quality.** Free models vary in quality and can disappear. Small models sometimes give vague points; the peer review and the novelty filter catch some of this, not all.
-- **Five families max on free OpenRouter.** More need FreeLLMAPI (`mixed`). The Engineer seat (Recursive Flint, 2.5B active parameters) is the weakest model; peer review ranks weak points down.
+- **Five families max on free OpenRouter, and in practice often two.** GLM, Gemma and Intellect answered 2 of 225 tries from 2026-12-21 to 23; the rest came back as "busy". Then NVIDIA and Particle-1 (built on DeepSeek V4.1 Flash) fill their seats, and the opinions are less independent. The page and the report show every such substitution. More families need FreeLLMAPI (`mixed`) or a paid council.
 - **Privacy.** Free endpoints may log or train on prompts. Don't put secrets in an idea.
 - **Imperfect novelty detection.** It is word-based plus one LLM judge. Two different points phrased alike may be merged; the report lists every merge, so you can check.
 - **One run at a time.** On purpose, so two runs never fight over the same rate limit.

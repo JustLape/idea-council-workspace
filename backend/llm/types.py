@@ -29,7 +29,8 @@ COST_UNKNOWN: set[str] = {"timeout", "disconnected", "cancelled", "empty", "trun
 WAIT_AND_RETRY: set[str] = {"upstream_busy", "unavailable", "rate_limit"}
 # Errors where the same provider will refuse a backup model too.
 PROVIDER_WIDE: set[str] = {"auth", "payment", "forbidden", "quota"}  # quota = provider's daily allowance used up
-# A model that timed out twice is skipped for this long (its calls are billed and slow).
+# A model that timed out twice is skipped for this long, after a third time twice as long, and so on
+# (its calls are billed and slow).
 TIMEOUT_COOLDOWN_S = 600.0
 
 

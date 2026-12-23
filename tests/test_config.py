@@ -67,6 +67,7 @@ def test_mixed_switches_provider_without_code_changes():
     ("nvidia/nemotron-3-ultra-550b-a55b:free", "nvidia"),
     ("openai/gpt-oss-120b", "openai"),
     ("mistral-small-latest", "mistral"),
+    ("particle-ai/particle-1:free", "deepseek"),
     ("openrouter/free", "router:openrouter"),
     ("someco/brand-new-model", "someco"),
 ])

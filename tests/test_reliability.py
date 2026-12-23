@@ -235,3 +235,7 @@ async def test_timeout_moves_to_next_model_and_two_timeouts_cool_it_down(make_ct
     c.gw.client.fail_plan[("framing", "chairman", 0)] = ["timeout"]
     await run_framing(c)
     assert ("openrouter", chair) in c.gw._cool  # second timeout: skipped for a while
+    skipped_for = c.gw._cool.pop(("openrouter", chair)) - c.gw._clock()
+    c.gw.client.fail_plan[("framing", "chairman", 0)] = ["timeout"]
+    await run_framing(c)
+    assert c.gw._cool[("openrouter", chair)] - c.gw._clock() > 1.9 * skipped_for  # a third time: twice as long

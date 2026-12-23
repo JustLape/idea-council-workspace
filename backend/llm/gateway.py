@@ -322,7 +322,7 @@ class Gateway:
                             # retry: move to the next model. After two timeouts, skip the model for a while.
                             n = self._timeouts[(provider, model)] = self._timeouts.get((provider, model), 0) + 1
                             if n >= 2:
-                                self._cool[(provider, model)] = self._clock() + TIMEOUT_COOLDOWN_S
+                                self._cool[(provider, model)] = self._clock() + TIMEOUT_COOLDOWN_S * (n - 1)
                                 self._cool_reason[(provider, model)] = f"timed out {n} times"
                             break
                         if e.retryable and attempt <= self.cfg.budgets.max_retries:

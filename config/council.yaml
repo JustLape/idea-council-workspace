@@ -1,11 +1,15 @@
 # Idea Council - default configuration: 5 seats from 5 different model families,
-# free OpenRouter models only. (OpenRouter's free list has exactly 5 usable families today:
-# Z.ai GLM, Google Gemma, NVIDIA Nemotron, Prime Intellect, Recursive. The 1.7B Liquid model is
-# too small and may retain prompts.) Two more roles are defined below but off, because they
+# free OpenRouter models only: Z.ai GLM, Google Gemma, NVIDIA Nemotron, Prime Intellect and
+# Particle-1 (built on DeepSeek V4.1 Flash). Left out: Liquid's 1.7B model (too small, may retain prompts) and
+# Recursive Flint (0 of 4 answers within 3 minutes). Two more roles are defined below but off, because they
 # would repeat a family; config/mixed.yaml turns them on with other families via FreeLLMAPI.
 #
-# Model IDs were checked against GET https://openrouter.ai/api/v1/models on 2026-12-21.
+# Model IDs were checked against GET https://openrouter.ai/api/v1/models on 2026-12-23.
 # Free models change often: the app re-checks them at startup and warns about missing ones.
+#
+# GLM, Gemma and Intellect are asked first but rarely answer: 2 of 225 tries on 2026-12-21 to 23, the rest was
+# "busy", which costs under a second. Every seat then had the same NVIDIA backup, so one family filled them all.
+# Particle-1 answers more often and is now the backup of most seats, before NVIDIA.
 #
 # Cost: 0 money. Free-model quota on OpenRouter: 20 requests/min, and per day
 # 50 requests (less than $10 of credits ever bought) or 1000 (at least $10 bought).
@@ -34,8 +38,8 @@ seats:
   - id: skeptic
     name: Skeptic
     model: z-ai/glm-5.3:free
-    backup_model: nvidia/nemotron-3.5-super-vl:free
-    fallbacks: [prime-intellect/intellect-4:free]
+    backup_model: particle-ai/particle-1:free
+    fallbacks: [nvidia/nemotron-3.5-super-vl:free]
     temperature: 0.4
     role_prompt: >
       You are the Skeptic. Find the concrete reasons this idea fails. Do not soften
@@ -47,7 +51,7 @@ seats:
     name: Target user
     model: google/gemma-4-31b-it:free
     backup_model: nvidia/nemotron-3.5-super-vl:free
-    fallbacks: [google/gemma-4-26b-a4b-it:free]
+    fallbacks: [particle-ai/particle-1:free]
     temperature: 0.7
     role_prompt: >
       You are a realistic member of the target user group. Speak from that person's
@@ -57,9 +61,9 @@ seats:
 
   - id: engineer
     name: Engineer
-    model: recursive/flint-v1.1:free       # coding-focused, smallest seat (2.5B active)
+    model: particle-ai/particle-1:free      # coding-focused
     backup_model: nvidia/nemotron-3.5-super-vl:free
-    fallbacks: [google/gemma-4-26b-a4b-it:free]
+    fallbacks: [nvidia/nemotron-3.5-lightning:free]
     temperature: 0.3
     role_prompt: >
       You are a senior engineer advising one student developer. Identify the hardest
@@ -82,8 +86,8 @@ seats:
   - id: business
     name: Business / economics
     model: prime-intellect/intellect-4:free
-    backup_model: nvidia/nemotron-3.5-super-vl:free
-    fallbacks: [z-ai/glm-5.3:free]
+    backup_model: particle-ai/particle-1:free
+    fallbacks: [nvidia/nemotron-3.5-super-vl:free]
     temperature: 0.3
     role_prompt: >
       You analyse costs, pricing, unit economics, distribution and competition. Always
@@ -109,7 +113,7 @@ seats:
     name: Steelman
     model: nvidia/nemotron-3-ultra-550b-a55b:free
     backup_model: z-ai/glm-5.3:free
-    fallbacks: [nvidia/nemotron-3.5-super-vl:free]
+    fallbacks: [nvidia/nemotron-3.5-super-vl:free, particle-ai/particle-1:free]
     temperature: 0.5
     role_prompt: >
       You are the Steelman: make the strongest HONEST case FOR the idea, using real
@@ -123,16 +127,16 @@ seats:
 # longer fallback chain (tried in order; a model that just failed upstream is skipped a while).
 chairman:
   model: nvidia/nemotron-3-ultra-550b-a55b:free
-  backup_model: z-ai/glm-5.3:free
-  fallbacks: [prime-intellect/intellect-4:free, nvidia/nemotron-3.5-super-vl:free, google/gemma-4-31b-it:free]
+  backup_model: particle-ai/particle-1:free
+  fallbacks: [z-ai/glm-5.3:free, nvidia/nemotron-3.5-super-vl:free]
   temperature: 0.3
-  timeout_s: 300      # longer than call_timeout_s: the synthesis is the whole revised proposal
+  timeout_s: 300      # also with paid models: the synthesis is the whole revised proposal
 
 # The researcher judges challenged points (evidence pass) and checks novelty.
 researcher:
   model: z-ai/glm-5.3:free
   backup_model: prime-intellect/intellect-4:free
-  fallbacks: [nvidia/nemotron-3.5-super-vl:free, nvidia/nemotron-3-ultra-550b-a55b:free, google/gemma-4-31b-it:free]
+  fallbacks: [nvidia/nemotron-3.5-super-vl:free, nvidia/nemotron-3-ultra-550b-a55b:free, particle-ai/particle-1:free]
   temperature: 0.2
 
 budgets:
@@ -140,7 +144,7 @@ budgets:
   max_calls_per_session: 160
   max_calls_per_day: 1000         # across all providers
   max_parallel: 4
-  call_timeout_s: 180
+  call_timeout_s: 300             # free models are slow: with 180, three of five critics got no answer one evening
   max_retries: 1                  # retries on the same model (429/5xx) before the next model; a timeout moves on at once
   backoff_base_s: 2
   backoff_max_s: 60
